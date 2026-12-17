@@ -199,7 +199,7 @@ void main(){
 
 export async function createScene(canvas, opts = {}) {
   const P = Object.assign({ shadowSoft: 6, k: 1, matteEnv: 1, worldK: 1, emis: .5, refl: .2, coat: .35, tPow: 2.7, aoRadius: 1.2, aoIntensity: 2.2, aoDist: .8, quality: 'Medium', halfRes: true, nShadow: 3, sheen: 0, pr: Math.min(2, devicePixelRatio || 1), backFaces: false, envFlip: 1, fMax: .4, haze: .004, kW: 1, kFarM: 1.8, kNearM: 1, envA: 1, envB: 1.4, envF0: 180, envF1: 200, aoA: 2.2, aoB: 1.6, orbit: 40, orbitEl: 0, orbitS0: 6, orbitS1: 92, orbitF0: 100, orbitF1: 170, zoomOut: .22, envRotMode: -1,
-    leaves: true, leafN: 180, leafF: [262, 278, 286, 290], leafR: 1.55, leafPitch: 7, leafSize: .34, leafSpeed: .45, leafFar: 2.2, sphereRefl: .35, sphereReflF: [30, 45, 145, 160], ao: false, cull: true, horizonCos: -.2, horizonF0: 40, horizonF1: 154, smaa: true, smaaThreshold: .025, smaaMaxDPR: 1.5, shadowEvery: 3, bgSpeed: 1.6, bgFps: 30, clearGlass: false, glF0: 204, glF1: 282, glEnd: 332, spinSpeed: .35, spinF0: 284.5, spinF1: 291, clearTint: .25, clearRefl: .7, clearColor: '#f4f7f6', tileGreen: false, xfade: true, xfOn: 291, xfOff: 288, xfDur: 1.4, xfSpan: .4, xfF0: 285, xfF1: 345, greenF0: 204, greenF1: 282, greenF2: 284.5, greenF3: 291, green: '#b4dc94', greenR0: .04, greenR1: .5, greenRefF: 284 }, opts);
+    introStagger: true, introF: 92, introDur: .3, introGamma: .5, introOff: .6, leaves: true, leafN: 180, leafF: [262, 278, 286, 290], leafR: 1.55, leafPitch: 7, leafSize: .34, leafSpeed: .45, leafFar: 2.2, sphereRefl: .35, sphereReflF: [30, 45, 145, 160], ao: false, cull: true, horizonCos: -.2, horizonF0: 40, horizonF1: 154, smaa: true, smaaThreshold: .025, smaaMaxDPR: 1.5, shadowEvery: 3, bgSpeed: 1.6, bgFps: 30, clearGlass: false, glF0: 204, glF1: 282, glEnd: 332, spinSpeed: .35, spinF0: 284.5, spinF1: 291, clearTint: .25, clearRefl: .7, clearColor: '#f4f7f6', tileGreen: false, xfade: true, xfOn: 291, xfOff: 288, xfDur: 1.4, xfSpan: .4, xfF0: 285, xfF1: 345, greenF0: 204, greenF1: 282, greenF2: 284.5, greenF3: 291, green: '#b4dc94', greenR0: .04, greenR1: .5, greenRefF: 284 }, opts);
   const base = opts.base || '/data/';
   const onp = opts.onProgress || (() => {});
   const [meta, lights] = await Promise.all([fetch(base + 'anim.json').then(r => r.json()), fetch(base + 'lights.json').then(r => r.json())]);
@@ -265,10 +265,13 @@ export async function createScene(canvas, opts = {}) {
   leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage); leaves.frustumCulled = false; leaves.count = 0; leaves.visible = false;
   scene.add(leaves);
   const lfM = new THREE.Matrix4(), lfC = new THREE.Vector3(), lfA = new THREE.Vector3(), lfE1 = new THREE.Vector3(), lfE2 = new THREE.Vector3(), lfR = new THREE.Vector3(), lfT = new THREE.Vector3(), lfX = new THREE.Vector3(), lfP = new THREE.Vector3(), lfQ = new THREE.Quaternion();
-  let leafPh = 0, leafT = null;
+  let leafPh = 0, leafT = null, leafIn = null;
+  function setLeafIn(v) { if (v !== leafIn) { leafIn = v; curF = -1; dirty = true; } }
   const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
   function leavesApply(f, tt, n) {
-    const lw = P.leaves ? bump(P.leafF[0], P.leafF[1], P.leafF[2], P.leafF[3], f) : 0;
+    // entrata: dallo scroll (setLeafIn) se impostata, altrimenti dai fotogrammi; uscita sempre dai fotogrammi, prima del rosso
+    const lin = leafIn ?? sstep(P.leafF[0], P.leafF[1], f);
+    const lw = P.leaves ? lin * (1 - sstep(P.leafF[2], P.leafF[3], f)) : 0;
     if (leafT !== null && !xfRM.matches) leafPh += Math.max(0, Math.min(.1, tt - leafT)) * P.leafSpeed;
     leafT = tt;
     leaves.visible = lw > 0 && n > 1; if (!leaves.visible) { leaves.count = 0; return; }
@@ -525,6 +528,40 @@ export async function createScene(canvas, opts = {}) {
     }
     m.setPosition(pos);
   }
+  // apertura a stagger: posizioni finali della sfera (fotogramma introF), ordinate per distanza dalla tessera rossa.
+  // Ogni tessera arriva in linea retta lungo la propria normale da introOff più fuori, crescendo, con un ritardo proporzionale alla distanza
+  let IM = null, ID = null, IN = 0;
+  function introBuild() {
+    const F = mkF(); readFrame(P.introF - 1, F);
+    const mb = new THREE.Matrix4(); mainAt(P.introF, mb); const mp = new THREE.Vector3().setFromMatrixPosition(mb.premultiply(C));
+    const ms = [], ds = [];
+    for (let i = 0; i < F.n; i++) {
+      if (F.fl[i] !== 0 || F.al[i] <= .004) continue;
+      const a = F.v, o = i * 12;
+      tm.compose(tp.set(a[o], a[o + 1], a[o + 2]), tq.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6]).normalize(), ts.set(a[o + 7], a[o + 8], a[o + 9])).premultiply(C);
+      ms.push(tm.toArray()); ds.push(tp.setFromMatrixPosition(tm).distanceTo(mp));
+    }
+    const ord_ = ds.map((_, i) => i).sort((x, y) => ds[x] - ds[y]), dMax = ds[ord_[ord_.length - 1]] || 1;
+    IN = ord_.length; IM = new Float32Array(IN * 16); ID = new Float32Array(IN);
+    ord_.forEach((k, r) => { IM.set(ms[k], r * 16); ID[r] = ds[k] / dMax; });
+  }
+  function introFill(f) {
+    if (!IM) introBuild();
+    const q = Math.max(0, Math.min(1, (f - 1) / (P.introF - 1)));
+    const p = 1 - Math.sqrt(1 - q);              // l'apertura porta i fotogrammi con power2.out: qui torno al tempo, così lo stagger è regolare
+    const D = P.introDur;
+    let n = 0;
+    for (let r = 0; r < IN && n < MAXI; r++) {
+      const g0 = Math.pow(ID[0], P.introGamma), u = (p - (Math.pow(ID[r], P.introGamma) - g0) / (1 - g0) * (1 - D)) / D;   // la più vicina parte subito   // radice: l'onda si distende sulle tessere vicine, quelle inquadrate
+      if (u <= 0) break;                           // ordinate per distanza: le successive non sono ancora partite
+      const v = Math.min(1, u), e = 1 - Math.pow(1 - v, 3), sc = .15 + .85 * e, o = r * 16, d = n * 16;
+      const zx = IM[o + 8], zy = IM[o + 9], zz = IM[o + 10], zl = Math.hypot(zx, zy, zz) || 1, off = P.introOff * (1 - e) / zl;
+      for (let c = 0; c < 12; c++) tmpM[d + c] = IM[o + c] * sc;
+      tmpM[d + 12] = IM[o + 12] + zx * off; tmpM[d + 13] = IM[o + 13] + zy * off; tmpM[d + 14] = IM[o + 14] + zz * off; tmpM[d + 15] = 1;
+      tmpA[n] = 1; n++;
+    }
+    return n;
+  }
   function setFrame(f, tt = 0, w = 0) {
     f = Math.max(1, Math.min(NF, f));
     const xr = P.xfade && f >= P.xfF0 && f <= P.xfF1;
@@ -541,7 +578,8 @@ export async function createScene(canvas, opts = {}) {
     for (let i = 0; i < FB.n; i++) slot[FB.id[i]] = i;
     let nm = 0; gl.length = 0; glW.length = 0;
     if (xr) { xm.clear(); xg.clear(); }
-    for (let i = 0; i < FA.n; i++) {
+    const intro = P.introStagger && f < P.introF;   // apertura: la sfera si compone per distanza dal rosso, non con il volo di Blender
+    for (let i = 0; i < (intro ? 0 : FA.n); i++) {
       const j = slot[FA.id[i]], a = FA.v, o = i * 12;
       let al = FA.al[i];
       tp.set(a[o], a[o + 1], a[o + 2]); tq.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6]); ts.set(a[o + 7], a[o + 8], a[o + 9]);
@@ -561,6 +599,7 @@ export async function createScene(canvas, opts = {}) {
       } else { gl.push(tm.clone()); glW.push(1); }
     }
     for (let i = 0; i < FB.n; i++) slot[FB.id[i]] = -1;
+    if (intro) nm = introFill(f);
     if (xr) {   // ogni coppia opaco/vetro: bianca con peso 1-c, rossa con peso c; c sale a onda dal centro verso le estremità
       mainAt(f, sMb); sMp.setFromMatrixPosition(sMb.premultiply(C));
       const R = UG.uGR.value;
@@ -726,7 +765,7 @@ export async function createScene(canvas, opts = {}) {
   }
   function setPR(r) { P.pr = r; renderer.setPixelRatio(r); composer.setPixelRatio(r); const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight; resize(w, h); }
   function setPop(sc, a) { popS = sc; gFade.value = a; curF = -1; dirty = true; }
-  return { setPop, setPR, tune, dirLights, setFrame, resize, render, renderer, scene, gScene, composer, camera, P, ao, frames: NF, matte };
+  return { setLeafIn, setPop, setPR, tune, dirLights, setFrame, resize, render, renderer, scene, gScene, composer, camera, P, ao, frames: NF, matte };
 }
 
 function fromHalf(h) {

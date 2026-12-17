@@ -1,5 +1,5 @@
 <template lang="pug">
-ScrollStop.BodyMetodo(id="s3" label="Metodo" :f="184" :t="1.6" :h="1.3")
+ScrollStop.BodyMetodo(id="s3" label="Metodo" :f="184" :t="1" :h=".9")
     .fx
         span.label.mono Metodo
         p.h3
@@ -43,8 +43,6 @@ ScrollStop.BodyMetodo(id="s3" label="Metodo" :f="184" :t="1.6" :h="1.3")
     }
     .step{
         background: $white50;
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
         border-radius: 6px;
         padding: 18px;
         min-height: 150px;

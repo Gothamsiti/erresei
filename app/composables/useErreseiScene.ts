@@ -21,6 +21,7 @@ export function useErreseiScene() {
         bord?: HTMLElement | null;
         frame: { f: number };
         idleWeight: () => number;    // 0..1: intro e posizione di scroll
+        leafIn?: () => number | null;  // 0..1: entrata delle foglie di sostenibilità legata allo scroll (null = dai fotogrammi)
     }) {
         const { createScene } = await import('~/webgl/erreseiScene.js');
         const small = matchMedia('(max-width:700px),(pointer:coarse)').matches;
@@ -44,6 +45,7 @@ export function useErreseiScene() {
             const w = RM.matches ? 0 : opts.idleWeight();
             if (opts.veil) opts.veil.style.opacity = (sst(40, 92, cur) * (1 - sst(98, 130, cur))).toFixed(3);
             if (opts.bord) opts.bord.style.opacity = String(Math.max(0, Math.min(1, (cur - 372) / 14)));
+            if (opts.leafIn) S.setLeafIn(opts.leafIn());
             S.setFrame(cur, idleT, w);
             const did = S.render();
             const t = time * 1000;

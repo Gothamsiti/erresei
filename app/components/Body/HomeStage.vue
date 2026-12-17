@@ -11,7 +11,7 @@
     const $veil = ref();
     const $bord = ref();
     const stops = useScrollStops();
-    const { frame, idleAt, start, isStarted } = stops;
+    const { frame, idleAt, start, isStarted, sectionIn } = stops;
     if (import.meta.dev && import.meta.client) window.__stops = stops;    // per le verifiche dalla console
     const { run, frameStart } = useHomeIntro();
     const { mount, unmount, ready } = useErreseiScene();
@@ -24,6 +24,8 @@
                 bord: $bord.value,
                 frame,
                 // in apertura l'onda cresce mentre la sfera si compone; poi dipende dalla posizione
+                // foglie di sostenibilità: entrano dal 35% della transizione d'arrivo e finiscono a metà della sosta
+                leafIn: () => isStarted() ? sectionIn('s4', .35, .5) : null,
                 idleWeight: () => {
                     const introW = frameStart.value ? Math.max(0, Math.min(1, (performance.now() - frameStart.value) / 2800)) : 0;
                     const k = introW * introW * (3 - 2 * introW);

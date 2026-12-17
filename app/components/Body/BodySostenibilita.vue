@@ -1,5 +1,5 @@
 <template lang="pug">
-ScrollStop.BodySostenibilita(id="s4" label="Sostenibilità" :f="284" :t="1.4" :h="1.1")
+ScrollStop.BodySostenibilita(id="s4" label="Sostenibilità" :f="284" :t="1.5" :h=".8")
     .box.fx
         span.label.mono Sostenibilità
         h3
@@ -28,8 +28,6 @@ ScrollStop.BodySostenibilita(id="s4" label="Sostenibilità" :f="284" :t="1.4" :h
         gap: 36px;
         align-items: flex-start;
         background: rgba($stage, .8);
-        backdrop-filter: blur(6px);
-        -webkit-backdrop-filter: blur(6px);
         padding: 36px;
         border-radius: 6px;
         // il riquadro ha lo sfondo: entra ed esce con i testi (le regole .fx di main.scss animano solo i figli)

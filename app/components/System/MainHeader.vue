@@ -74,8 +74,6 @@ header#mainHeader{
         padding: 12px 18px;
         border-radius: 6px;
         background: $black30;
-        backdrop-filter: blur(7.5px);
-        -webkit-backdrop-filter: blur(7.5px);
         color: $white;
         svg{
             height: 20px;
@@ -90,8 +88,6 @@ header#mainHeader{
         padding: 9px 9px 9px 18px;
         border-radius: 6px;
         background: $black50;
-        backdrop-filter: blur(7.5px);
-        -webkit-backdrop-filter: blur(7.5px);
         color: $white;
         transition: background .3s;
     }

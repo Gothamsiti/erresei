@@ -1,10 +1,16 @@
 <template lang="pug">
-ScrollStop.BodyHero(id="s2" label="Apertura" :f="92" :t="0" :h="1.1")
+ScrollStop.BodyHero(id="s2" label="Apertura" :f="92" :t="0" :h=".3")
     .box.fx
-        h1(ref="$h1") Strutturati
+        //- una maschera per parola: la parola sale dal 100% sotto il bordo, una dopo l'altra (--i)
+        h1(ref="$h1")
+            span.m: span.w(style="--i:0") Strutturati
             br
-            | per essere 
-            span flessibili.
+            span.m: span.w(style="--i:1") per
+            | 
+            span.m: span.w(style="--i:2") essere
+            | 
+            span.m: span.w(style="--i:3")
+                span flessibili.
         .ctas
             MainCTA(href="#contatti") Parlaci del tuo progetto
             MainCTA(href="#contatti") Prenota una call da 30 minuti
@@ -44,6 +50,42 @@ ScrollStop.BodyHero(id="s2" label="Apertura" :f="92" :t="0" :h="1.1")
         margin-top: 54px;
         @include media(760){
             margin-top: 28px;
+        }
+    }
+    // titolo: niente slide orizzontale del blocco, le parole salgono da mascherate con stagger
+    .fx > h1{
+        opacity: 1;
+        transform: none;
+        transition: none;
+    }
+    // la maschera sborda un po' sopra e sotto (margini negativi): accenti e discendenti non vengono tagliati
+    h1 .m{
+        display: inline-block;
+        overflow: hidden;
+        vertical-align: top;
+        padding: .06em 0 .16em;
+        margin: -.06em 0 -.16em;
+        color: inherit;
+    }
+    h1 .w{
+        display: inline-block;
+        color: inherit;
+        transform: translateY(110%);
+        transition: transform .5s $ease-out;
+        transition-delay: calc(var(--i) * .04s);
+    }
+    .fx.past h1 .w{
+        transform: translateY(-110%);
+    }
+    .fx.on h1 .w{
+        transform: none;
+        transition: transform 1s $ease-out;
+        transition-delay: calc(var(--i) * .09s);
+    }
+    @media (prefers-reduced-motion: reduce){
+        h1 .w{
+            transition: none !important;
+            transform: none !important;
         }
     }
     // il secondo bottone gira sfasato di mezzo giro

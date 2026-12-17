@@ -1,5 +1,5 @@
 <template lang="pug">
-ScrollStop.BodyDivisioni(id="s5" label="Divisioni" :f="387" :t="3.6" :h="2.6" :on=".7" keep)
+ScrollStop.BodyDivisioni(id="s5" label="Divisioni" :f="387" :t="2.2" :h="1.6" :on=".7" keep)
     .intro.fx
         div
             span.label.mono Divisioni

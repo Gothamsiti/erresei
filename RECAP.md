@@ -18,8 +18,8 @@ apertura → sfera → fila orizzontale → diagonale → esagono rosso a tutto 
 ### Intro automatica
 La pagina resta bloccata in alto durante l'intro.
 1. Dopo 0,35 s l'esagono rosso compare frontale, con un piccolo rimbalzo e una dissolvenza (0,95 s).
-2. Pausa di 0,5 s.
-3. In 1,6 s la sfera si compone (fotogrammi 1 → 92). Intanto la camera fa un piccolo zoom out e gira di 40° dal lato opposto, con easing in uscita.
+2. Nessuna pausa (tolta su richiesta di Roberto, dic. 2026): la sfera parte a 0,6 s dall'inizio del rimbalzo; i primi esagoni arrivano quando il rosso si ferma.
+3. In 2,8 s la sfera si compone (fotogrammi 1 → 92): le tessere entrano a stagger dalle più vicine al rosso verso l'esterno (calcolato in erreseiScene, non il volo di Blender). Intanto la camera fa un piccolo zoom out e gira di 40° dal lato opposto, con easing in uscita.
 
 ### Soste
 Ogni sezione ha:
@@ -28,10 +28,10 @@ Ogni sezione ha:
 
 | Sezione | t | h | Note |
 |---|---|---|---|
-| Sfera | 0 | 1.1 | |
-| Fila | 1.6 | 1.3 | |
-| Diagonale | 1.4 | 1.1 | |
-| Rosso | 3.6 | 2.6 | Transizione raddoppiata su richiesta di Roberto |
+| Sfera | 0 | 0.3 | Sosta corta: la transizione verso Metodo parte subito |
+| Fila | 1.0 | 0.9 | |
+| Diagonale | 1.5 | 0.8 | Transizione da Metodo allungata su richiesta di Roberto |
+| Rosso | 2.2 | 1.6 | Transizione più lunga delle altre su richiesta di Roberto; tutte accorciate di ~1/3 (dic. 2026) |
 
 ### Testi e footer
 - I testi entrano ed escono con slide orizzontale, sfalsati.
@@ -47,11 +47,7 @@ Ogni sezione ha:
 - Risale nel 60% finale della transizione di arrivo.
 
 ### Aggancio
-- Se lo scroll si ferma a metà di una transizione, dopo 1 s la pagina va da sola alla sosta più vicina, avanti o indietro, nel punto più vicino in cui i testi sono visibili.
-- Dura da 0,8 a 1,5 s, con easing.
-- Si annulla a qualunque input dell'utente.
-- Non si attiva durante l'intro, sull'ultima sezione né nel footer.
-- Con reduced-motion il salto è istantaneo.
+- Nessuno: scroll libero (aggancio automatico e salto tra sezioni tolti su richiesta di Roberto, dic. 2026).
 
 ### Header e CTA
 - Header a pillole del Figma, con mega-menu delle tre divisioni. Su mobile diventa "Menu".

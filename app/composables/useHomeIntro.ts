@@ -7,8 +7,9 @@ interface IntroScene {
 
 // Apertura automatica, con la pagina bloccata in alto:
 // 1) dopo 0,35 s l'esagono rosso compare frontale con un piccolo rimbalzo (0,95 s) e una dissolvenza
-// 2) pausa di 0,5 s
-// 3) in 1,6 s la sfera si compone (fotogrammi 1 → 92) mentre la camera arretra e gira di 40°
+// 2) senza pausa: la sfera parte mentre il rimbalzo si assesta (i fotogrammi 1-29 non hanno tessere, ~0,3 s),
+//    così i primi esagoni arrivano quando il rosso si ferma
+// 3) in 2,8 s la sfera si compone (fotogrammi 1 → 92): le tessere entrano a stagger dalle più vicine al rosso verso l'esterno mentre la camera arretra e gira di 40°
 export function useHomeIntro() {
     const frameStart = ref(0);    // istante in cui partono i fotogrammi: da lì cresce l'onda della sfera
 
@@ -33,9 +34,9 @@ export function useHomeIntro() {
         tl.to(pop, { s: 1, duration: .95, ease: 'back.out(1.70158)', onUpdate: apply }, 0)
           .to(pop, { a: 1, duration: .95 / 1.6, ease: 'power2.out', onUpdate: apply }, 0)
           .to(frame, {
-              f: INTRO_FRAME, duration: 1.6, ease: 'power2.out',
+              f: INTRO_FRAME, duration: 2.8, ease: 'power2.out',
               onStart: () => { frameStart.value = performance.now(); },
-          }, '+=.5')
+          }, .6)
           .call(() => { lock(false); scrollTo(0, 0); onDone(); });
         return tl;
     }

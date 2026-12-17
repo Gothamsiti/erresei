@@ -241,6 +241,9 @@ export async function createScene(canvas, opts = {}) {
   // tessere matte
   const gM = geomFrom(matteBuf), gG = geomFrom(glassBuf);
   gM.computeBoundingBox(); const gMhalf = (gM.boundingBox.max.x - gM.boundingBox.min.x) / 2;
+  // preloader 2D: i 6 spigoli della tessera rossa (vertice più lontano dall'asse, ripetuto ogni 60°) sulle due facce
+  const hexC = (() => { const pa = gG.attributes.position; let r = 0, t = 0, z0 = 1e9, z1 = -1e9; for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), d = x * x + y * y; if (d > r) { r = d; t = Math.atan2(y, x); } z0 = Math.min(z0, pa.getZ(i)); z1 = Math.max(z1, pa.getZ(i)); } r = Math.sqrt(r); return [z0, z1].map(z => Array.from({ length: 6 }, (_, k) => new THREE.Vector3(r * Math.cos(t + k * Math.PI / 3), r * Math.sin(t + k * Math.PI / 3), z))); })();
+  const mainPose = new THREE.Matrix4();
   const MAXI = 1400;
   const UG = { uMainP: { value: new THREE.Vector3() }, uGR: { value: 1 }, uGR0: { value: P.greenR0 }, uGR1: { value: P.greenR1 }, uGreenW: { value: 0 }, uGlassW: { value: 0 }, uDither: { value: 0 }, uGreen: { value: new THREE.Color(P.green) } };
   const matte = new THREE.InstancedMesh(gM, matteMaterial(envMatte, P, UG), MAXI);
@@ -661,6 +664,7 @@ export async function createScene(canvas, opts = {}) {
       camM.premultiply(new THREE.Matrix4().makeTranslation(-ic.x, -ic.y, -ic.z)).premultiply(Ro).premultiply(new THREE.Matrix4().makeTranslation(ic.x, ic.y, ic.z));
       if (P.envRotMode === 0) gEnvRot.value.identity(); else { gEnvRot.value.setFromMatrix4(Ro); if (P.envRotMode === 1) gEnvRot.value.transpose(); }
     } else gEnvRot.value.identity();
+    mainPose.copy(mainT);
     if (popS !== 1) mainT.multiply(new THREE.Matrix4().makeScale(popS, popS, popS));
     if (idle) idleApply(mainT, I, tt, ctx, true);
     if (spinW > 0) {   // anche la tessera principale (verde in sostenibilità) gira sul proprio asse, in fase con le vicine
@@ -780,7 +784,14 @@ export async function createScene(canvas, opts = {}) {
   }
   function setPR(r) { P.pr = r; renderer.setPixelRatio(r); composer.setPixelRatio(r); const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight; resize(w, h); }
   function setPop(sc, a) { popS = sc; gFade.value = a; curF = -1; dirty = true; }
-  return { setLeafIn, setPop, setPR, tune, dirLights, setFrame, resize, render, renderer, scene, gScene, composer, camera, P, ao, frames: NF, matte };
+  // contorno a schermo (px CSS) della tessera rossa a scala piena, per far coincidere il preloader 2D: la faccia più grande in proiezione
+  function mainOutline() {
+    const el = renderer.domElement, w = el.clientWidth, h = el.clientHeight;
+    const fs = hexC.map(face => face.map(v => { const q = v.clone().applyMatrix4(mainPose).project(camera); return [(q.x + 1) / 2 * w, (1 - q.y) / 2 * h]; }));
+    const area = pts => Math.abs(pts.reduce((a, p, i) => { const n = pts[(i + 1) % 6]; return a + p[0] * n[1] - n[0] * p[1]; }, 0));
+    return area(fs[0]) > area(fs[1]) ? fs[0] : fs[1];
+  }
+  return { mainOutline, setLeafIn, setPop, setPR, tune, dirLights, setFrame, resize, render, renderer, scene, gScene, composer, camera, P, ao, frames: NF, matte };
 }
 
 function fromHalf(h) {

@@ -17,8 +17,9 @@ apertura → sfera → fila orizzontale → diagonale → esagono rosso a tutto 
 
 ### Intro automatica
 La pagina resta bloccata in alto durante l'intro.
-1. Dopo 0,35 s l'esagono rosso compare frontale, con un piccolo rimbalzo e una dissolvenza (0,95 s).
-2. Nessuna pausa (tolta su richiesta di Roberto, dic. 2026): la sfera parte a 0,6 s dall'inizio del rimbalzo; i primi esagoni arrivano quando il rosso si ferma.
+0. Preloader 2D (`.pre` in HomeStage): contorno rosso dell'esagono, centrato dove nascerà la tessera 3D (raggio 15% dell'altezza), con un tratto che gira. Resta almeno 0,9 s dal caricamento, finché la scena non è pronta.
+1. Il tratto si allunga e chiude il contorno, che si aggancia ai vertici esatti della tessera (`mainOutline()` in erreseiScene) in 0,55 s; poi l'esagono si riempie di rosso dal centro (0,4 s).
+2. Cambio di mano: il pieno 2D sfuma, sotto compare il vetro 3D con un piccolo rimbalzo; il contorno si allarga e svanisce come un'onda. Senza pausa, 0,3 s dopo parte la sfera.
 3. In 2,8 s la sfera si compone (fotogrammi 1 → 92): le tessere entrano a stagger dalle più vicine al rosso verso l'esterno (calcolato in erreseiScene, non il volo di Blender). Intanto la camera fa un piccolo zoom out e gira di 40° dal lato opposto, con easing in uscita.
 
 ### Soste

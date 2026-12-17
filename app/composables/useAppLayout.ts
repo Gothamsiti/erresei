@@ -1,5 +1,6 @@
-// stato condiviso del layout (come negli altri progetti): per ora solo il mega-menu dell'header
+// stato condiviso del layout (come negli altri progetti): mega-menu dell'header e sua entrata a fine intro
 export const useAppLayout = () => {
     const menuOpen = useState<boolean>('menuOpen', () => false);
-    return { menuOpen };
+    const headerIn = useState<boolean>('headerIn', () => false);
+    return { menuOpen, headerIn };
 };

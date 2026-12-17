@@ -1,16 +1,16 @@
 <template lang="pug">
-header#mainHeader(:class="{open: menuOpen}")
+header#mainHeader(:class="{open: menuOpen, in: headerIn}")
     .top
-        a.logo(href="#s2" aria-label="Erresei, torna all'inizio" @click.prevent="go('s2')")
+        a.logo(style="--i:0" href="#s2" aria-label="Erresei, torna all'inizio" @click.prevent="go('s2')")
             Icon(name="gotham:logo" mode="svg")
-        .body
+        .body(style="--i:1")
             nav.nav.mono(aria-label="Principale")
-                button.dv.mono(:aria-expanded="menuOpen" aria-controls="mega" @click.stop="menuOpen = !menuOpen")
+                button.dv.mono(style="--i:2" :aria-expanded="menuOpen" aria-controls="mega" @click.stop="menuOpen = !menuOpen")
                     | Divisioni
                     Icon(name="gotham:chevron" mode="svg")
-                a(v-for="l of links" :key="l.id" :href="'#'+l.id" @click.prevent="go(l.id)") {{ l.label }}
-            a.cta-w.mono(href="#contatti" @click.prevent="go('contatti')") Contattaci
-            button.burger.mono(:aria-expanded="menuOpen" aria-controls="mega" @click.stop="menuOpen = !menuOpen")
+                a(v-for="(l, k) of links" :key="l.id" :style="{'--i': 3 + k}" :href="'#'+l.id" @click.prevent="go(l.id)") {{ l.label }}
+            a.cta-w.mono(style="--i:5" href="#contatti" @click.prevent="go('contatti')") Contattaci
+            button.burger.mono(style="--i:2" :aria-expanded="menuOpen" aria-controls="mega" @click.stop="menuOpen = !menuOpen")
                 | Menu
                 Icon(name="gotham:chevron" mode="svg")
     #mega.mega(ref="$mega")
@@ -24,7 +24,7 @@ header#mainHeader(:class="{open: menuOpen}")
 </template>
 <script setup>
     // header a pillole del Figma (MainHeader) con il mega-menu delle divisioni; sotto i 760px diventa "Menu"
-    const { menuOpen } = useAppLayout();
+    const { menuOpen, headerIn } = useAppLayout();
     const { goTo } = useScrollStops();
     const $mega = ref();
     const links = [
@@ -120,6 +120,25 @@ header#mainHeader{
     .burger{
         display: none;
     }
+    // entrata a fine intro (.in): dopo le parole del titolo della sosta 1, pillole e voci scendono una dopo l'altra (--i).
+    // animazione e non transizione, così finita l'entrata restano le transizioni proprie (fondo, voci attenuate col menu aperto)
+    &:not(.in){
+        .logo, .body, .nav>*, .cta-w, .burger{
+            opacity: 0;
+        }
+    }
+    &.in{
+        .logo, .body, .nav>*, .cta-w, .burger{
+            animation: hdrIn .8s $ease-out backwards;
+            animation-delay: calc(1.05s + var(--i) * .08s);
+        }
+    }
+    @keyframes hdrIn{
+        from{
+            opacity: 0;
+            transform: translateY(-14px);
+        }
+    }
     .mega{
         pointer-events: auto;
         background: $black;
@@ -203,6 +222,9 @@ header#mainHeader{
     @media (prefers-reduced-motion: reduce){
         .mega{
             transition: none !important;
+        }
+        .logo, .body, .nav>*, .cta-w, .burger{
+            animation: none !important;
         }
     }
 }

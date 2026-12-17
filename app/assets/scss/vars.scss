@@ -1,0 +1,87 @@
+// Token dal Figma Erresei (header, footer, homepage)
+$fr: 80;
+
+$bordeaux: #4f1122;
+$bordeauxDark: #390c19;
+$bkg: #ebedf0;
+$stage: #f3f3f3;
+$grey: #353535;
+$black: #000;
+$white: #fff;
+$black50: #00000080;
+$black30: #0000004d;
+$black10: #0000001a;
+$white50: #ffffff80;
+$white20: #ffffff33;
+
+$font-sans: 'Reddit Sans', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+$font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+
+// margine laterale (Figma: 18px desktop, 12px mobile) — vedi --m in main.scss
+$m: var(--m);
+
+$dt: .5s;
+$de: cubic-bezier(0.000, 0.000, 0.580, 1.000);
+$ease-out: cubic-bezier(.16, 1, .3, 1);
+
+@function vh($unit){
+    @return calc(var(--vh, 1vh) * #{$unit});
+}
+@function vw($unit){
+    @return calc(var(--vw, 1vw) * #{$unit});
+}
+@function mw($unit){
+    @return calc(var(--vw, 1vw) * 100 / #{$fr} * #{$unit});
+}
+@mixin media($w) {
+    @media screen and (max-width:#{$w}px) { @content; }
+}
+@mixin mono {
+    font: 400 1.1rem/1 $font-mono;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+}
+// vetro scuro delle CTA, con il bordo di luce che gira (--spin animata in main.scss)
+@mixin glass {
+    background: linear-gradient(180deg, #0e0b0d61, #0e0b0d42);
+    backdrop-filter: blur(6px) saturate(180%) contrast(1.1);
+    -webkit-backdrop-filter: blur(6px) saturate(180%) contrast(1.1);
+    text-shadow: 0 1px 2px #0000008c;
+    box-shadow: inset 0 1px 0 #ffffff40, inset 0 -10px 24px #0000001a, 0 10px 30px #00000029;
+    color: $white;
+    transition: transform .3s cubic-bezier(.2,.8,.2,1), box-shadow .3s, background .3s;
+    &::before{
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        padding: 1px;
+        pointer-events: none;
+        background:
+            conic-gradient(from var(--spin), #ffffff14 0deg, #ffffffd9 40deg, #ffffff14 95deg, #ffffff14 180deg, #ffffff8c 220deg, #ffffff14 275deg),
+            linear-gradient(135deg, #ffffff59, #ffffff0d 45%, #ffffff0d 60%, #ffffff33);
+        animation: spin 5s linear infinite;
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask-composite: exclude;
+    }
+    &::after{
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        mix-blend-mode: screen;
+        opacity: .55;
+        background: radial-gradient(60% 120% at calc(50% + 45% * cos(var(--spin))) calc(50% + 60% * sin(var(--spin))), #ffffff26, transparent 70%);
+        animation: spin 5s linear infinite;
+    }
+    &:hover{
+        background: linear-gradient(180deg, #0e0b0d85, #0e0b0d66);
+        box-shadow: inset 0 1px 0 #ffffff59, inset 0 -10px 24px #0000001a, 0 14px 40px #00000033;
+        transform: translateY(-2px);
+    }
+    @media (prefers-reduced-motion: reduce){
+        &::before, &::after{ animation: none; }
+    }
+}

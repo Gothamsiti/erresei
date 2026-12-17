@@ -1,0 +1,151 @@
+@property --spin{
+	syntax: '<angle>';
+	inherits: false;
+	initial-value: 0deg;
+}
+@keyframes spin{
+	to{ --spin: 360deg; }
+}
+:root{
+	color-scheme: light;
+	--m: 18px;
+	@include media(760){
+		--m: 12px;
+	}
+}
+*{
+	box-sizing: border-box;
+	min-width: 0;
+	margin: 0;
+}
+html,body{
+	margin: 0;
+	width: 100%;
+	background: $stage;
+	font-family: $font-sans;
+	font-style: normal;
+	font-size: 10px;
+	font-weight: 400;
+	color: $black;
+	-webkit-font-smoothing: antialiased;
+	>*{
+		font-size: 1.5rem;
+		line-height: 1.3;
+	}
+	a{
+		text-decoration: none;
+		color: inherit;
+	}
+	strong,b{
+		font-weight: 700;
+	}
+	button{
+		font: inherit;
+		color: inherit;
+		letter-spacing: inherit;
+		text-transform: inherit;
+		background: none;
+		border: 0;
+		cursor: pointer;
+		padding: 0;
+	}
+	:focus-visible{
+		outline: 2px solid $bordeaux;
+		outline-offset: 3px;
+	}
+}
+body{
+	overflow-x: clip;
+}
+.mono{
+	@include mono;
+}
+.label{
+	display: block;
+	margin-bottom: 18px;
+	color: $bordeaux;
+}
+h1,.h1{
+	font: 700 min(146px, 9.4vw)/.95 $font-sans;
+	letter-spacing: -.035em;
+	span{
+		color: $bordeaux;
+	}
+}
+h2,.h2{
+	font: 700 clamp(36px, 4.2vw, 60px)/1 $font-sans;
+	color: $grey;
+}
+h3,.h3{
+	font: 300 clamp(30px, 3.5vw, 50px)/1 $font-sans;
+	b{
+		font-weight: 700;
+	}
+}
+p{
+	font: 400 1.5rem/1.3 $font-sans;
+}
+// segnaposto immagini (da sostituire)
+.ph{
+	background: $bkg;
+	border-radius: 4px;
+	position: relative;
+	display: grid;
+	place-items: end start;
+	overflow: hidden;
+	&::before{
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(60% 60% at 50% 55%, $white 0, transparent 70%);
+	}
+	i{
+		position: relative;
+		font: 400 1rem/1 $font-mono;
+		letter-spacing: .05em;
+		text-transform: uppercase;
+		color: #0006;
+		padding: 10px;
+		font-style: normal;
+	}
+}
+// slide-in / slide-out dei testi delle sezioni: .on quando la sezione è in sosta, .past quando è stata superata
+.fx{
+	visibility: hidden;
+	transition: visibility 0s .75s;
+	>*, .ctas>*{
+		opacity: 0;
+		transform: translateX(-72px);
+		transition: opacity .45s ease, transform .45s ease;
+	}
+	&.past{
+		>*, .ctas>*{
+			transform: translateX(72px);
+		}
+	}
+	&:not(.on){
+		>:nth-child(2), .ctas>:nth-child(2){ transition-delay: .06s; }
+		>:nth-child(3){ transition-delay: .12s; }
+		>:nth-child(4){ transition-delay: .18s; }
+	}
+	&.on{
+		visibility: visible;
+		transition: none;
+		>*, .ctas>*{
+			opacity: 1;
+			transform: none;
+			transition: opacity .8s ease, transform .9s $ease-out;
+		}
+		@for $i from 2 through 5{
+			>:nth-child(#{$i}){ transition-delay: #{($i - 1) * .1}s; }
+		}
+		.ctas>:nth-child(1){ transition-delay: .18s; }
+		.ctas>:nth-child(2){ transition-delay: .28s; }
+	}
+	@media (prefers-reduced-motion: reduce){
+		>*, .ctas>*{
+			transition: none !important;
+			transform: none !important;
+		}
+	}
+}

@@ -1,0 +1,42 @@
+# Nuxt dev/build outputs
+.output
+.data
+.nuxt
+.nitro
+.cache
+dist
+
+# Wrangler local dev state/cache
+.wrangler
+
+# Node dependencies
+node_modules
+
+# Logs
+logs
+*.log
+
+# Misc
+.DS_Store
+.fleet
+.idea
+
+# Local env files
+.env
+.env.*
+!.env.example
+
+.certs
+.certs/*
+
+*.code-workspace
+.vscode
+.claude
+
+#exclude frames
+frames
+frames/*
+
+#exlude logs
+logs
+*.log

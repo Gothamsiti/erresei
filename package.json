@@ -10,25 +10,24 @@
   },
   "dependencies": {
     "@nuxt/fonts": "^0.14.0",
-    "@nuxt/icon": "^2.5.1",
-    "gsap": "^3.15.0",
-    "n8ao": "^1.10.1",
-    "nuxt": "^4.5.2",
-    "postprocessing": "^6.37.8",
+    "@nuxt/icon": "^2.6.5",
+    "gsap": "^3.15.1",
+    "n8ao": "^1.10.3",
+    "nuxt": "^4.7.1",
+    "postprocessing": "^6.39.6",
     "three": "^0.180.0",
-    "vue": "^3.5.43",
-    "vue-router": "^5.3.1"
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.2"
   },
   "devDependencies": {
-    "@types/node": "^26.6.3",
+    "@types/node": "^26.6.12",
     "@types/three": "^0.180.0",
     "pug": "^3.0.4",
-    "sass": "^1.105.0",
-    "sass-loader": "^17.0.1",
-    "wrangler": "^4.142.0"
+    "sass": "^1.109.0",
+    "sass-loader": "^17.1.1"
   },
   "volta": {
-    "node": "22.22.2"
+    "node": "22.24.0"
   },
   "packageManager": "pnpm@12.29.0"
 }

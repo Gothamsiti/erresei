@@ -2,7 +2,7 @@
 // Il nome deve coincidere con quello del Worker collegato alla build su Cloudflare.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "nome-del-worker",
+  "name": "erresei",
   "compatibility_date": "2026-12-01",
   // wrangler deploy lancia prima la build: basta `npx wrangler deploy` come comando di deploy
   "build": {

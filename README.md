@@ -56,4 +56,9 @@ Esportati da `esagoni_animazione.blend` (render v6) con gli script del prototipo
 - `tile_matte_l0.bin`, `tile_glass.bin`: geometrie dell'esagono opaco e di vetro
 - `lights.json`: luci di Blender, usate come pannelli emissivi per l'ambiente
 
+I tre `.bin` originali, `anim.json` e `lights.json` stanno in `data-src/` e non vanno online. `pnpm pack-data` li impacchetta in `public/data/*.gz` (da rilanciare quando cambia l'esportazione da Blender):
+- `anim.bin` passa nel formato compatto di `app/webgl/animPack.js` (colonne per campo, differenze tra fotogrammi) e poi in gzip: 4,4 MB → 0,55 MB. Lo script verifica che lo spacchettamento restituisca gli stessi identici byte.
+- le geometrie, `anim.json` e `lights.json` vanno solo in gzip: 472 KB → 123 KB, 140 KB → 16 KB, 5 KB → 1 KB.
+Il browser li apre con `DecompressionStream`; se un server li ha già decompressi in transito (lo fa il dev server di Nuxt), li usa così come sono.
+
 Coordinate: Blender (Z su) → three (Y su) con (x, y, z) → (x, z, −y), dentro `erreseiScene.js`.

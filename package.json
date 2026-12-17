@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "nuxt build",
+    "pack-data": "node scripts/pack-data.mjs",
     "dev": "nuxt dev --https --sslKey ~/.certs/localhost-key.pem --sslCert ~/.certs/localhost.pem --port 3000 --host",
     "generate": "nuxt generate",
     "preview": "nuxt preview"

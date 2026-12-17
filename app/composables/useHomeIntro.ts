@@ -7,6 +7,22 @@ interface IntroScene {
 }
 
 const PRE_MIN = .9;   // il preloader gira almeno così (s dal caricamento), anche se la scena è già pronta
+export const PRE_ROUND = .09;   // raggio degli angoli del preloader, in raggi dell'esagono (come lo smusso della tessera)
+
+// esagono del preloader: vertici a punta in alto, raggio 1, centrato in 0
+export const HEX_PTS = Array.from({ length: 6 }, (_, k) => { const a = Math.PI / 2 + k * Math.PI / 3; return [Math.cos(a), Math.sin(a)]; });
+
+// tracciato SVG di un poligono con gli angoli arrotondati: ogni spigolo diventa una curva tra i due punti a distanza r lungo i lati
+export function roundedPath(pts: number[][], r = PRE_ROUND) {
+    const n = pts.length, f = (v: number) => v.toFixed(4);
+    const at = (a: number[], b: number[]) => { const l = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!), t = Math.min(.5, r / l); return [a[0]! + (b[0]! - a[0]!) * t, a[1]! + (b[1]! - a[1]!) * t]; };
+    let d = '';
+    for (let i = 0; i < n; i++) {
+        const P = pts[i]!, A = at(P, pts[(i + n - 1) % n]!), B = at(P, pts[(i + 1) % n]!);
+        d += `${i ? 'L' : 'M'}${f(A[0]!)},${f(A[1]!)}Q${f(P[0]!)},${f(P[1]!)} ${f(B[0]!)},${f(B[1]!)}`;
+    }
+    return d + 'Z';
+}
 
 // Apertura automatica, con la pagina bloccata in alto:
 // 0) preloader 2D (HomeStage .pre): contorno rosso dell'esagono con un tratto che gira, finché la scena non è pronta
@@ -40,17 +56,17 @@ export function useHomeIntro() {
         const tl = gsap.timeline({ delay: Math.max(0, PRE_MIN - performance.now() / 1000) });
         let t = 0;
         if (pre) {
-            const [base, fill, ring] = [...pre.querySelectorAll('polygon')] as SVGPolygonElement[];
+            const [base, fill, ring] = [...pre.querySelectorAll('path')] as SVGPathElement[];
             // dai px dello schermo alle unità del preloader: centro del palco, 1 = raggio (15% dell'altezza)
             const W = pre.parentElement!.clientWidth, H = pre.parentElement!.clientHeight, u = .15 * H;
-            const from = ring!.getAttribute('points')!.split(' ').map(p => p.split(',').map(Number));
+            const from = HEX_PTS;
             const raw = scene.mainOutline().map(([x, y]) => [(x! - W / 2) / u, (y! - H / 2) / u]);
             // stesso ordine dei vertici del preloader (il più vicino a ciascuno), se no nel passaggio i lati si incrociano
             const to = from.map(p => raw.reduce((b, q) => Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!) < Math.hypot(b[0]! - p[0]!, b[1]! - p[1]!) ? q : b));
             const shape = { k: 0 };
             const morph = () => {
-                const pts = from.map((p, i) => `${(p[0]! + (to[i]![0]! - p[0]!) * shape.k).toFixed(4)},${(p[1]! + (to[i]![1]! - p[1]!) * shape.k).toFixed(4)}`).join(' ');
-                [base, fill, ring].forEach(el => el!.setAttribute('points', pts));
+                const d = roundedPath(from.map((p, i) => [p[0]! + (to[i]![0]! - p[0]!) * shape.k, p[1]! + (to[i]![1]! - p[1]!) * shape.k]));
+                [base, fill, ring].forEach(el => el!.setAttribute('d', d));
             };
             // il tratto che gira: fermo l'animazione CSS dov'è e da lì lo allungo fino a chiudere il contorno
             const cs = getComputedStyle(ring!);

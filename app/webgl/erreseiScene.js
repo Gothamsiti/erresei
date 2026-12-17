@@ -1,5 +1,6 @@
 // Scena esagoni in tempo reale. Dati esportati da esagoni_animazione.blend (render v6).
 // Coordinate: i dati sono in spazio Blender (Z su); C li porta in spazio three (Y su).
+import { gunzipMaybe, isPacked, unpackAnim } from './animPack.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -17,13 +18,13 @@ function m12(a, o = 0) { // 3x4 righe -> Matrix4 (Blender)
 
 async function bin(url, onp) {
   const r = await fetch(url); const total = +r.headers.get('content-length') || 0;
-  if (!r.body || !onp) { const ab = await r.arrayBuffer(); return url.endsWith('.txt') ? b64(new Uint8Array(ab)) : ab; }
+  if (!r.body || !onp) { const ab = await r.arrayBuffer(); return url.endsWith('.txt') ? b64(new Uint8Array(ab)) : gunzipMaybe(ab); }
   const rd = r.body.getReader(); const parts = []; let got = 0;
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(got, total); }
   const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
-  return url.endsWith('.txt') ? b64(out) : out.buffer;
+  return url.endsWith('.txt') ? b64(out) : gunzipMaybe(out.buffer);
 }
-// i .b64.txt servivano solo per l'hosting degli artifact; qui i dati sono .bin in public/data
+// i .b64.txt servivano solo per l'hosting degli artifact; qui i dati sono .bin.gz in public/data (scripts/pack-data.mjs, anim nel formato di animPack.js)
 function b64(bytes) {
   const s = new TextDecoder().decode(bytes).trim();
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s).buffer;
@@ -202,10 +203,11 @@ export async function createScene(canvas, opts = {}) {
     introStagger: true, introF: 92, introDur: .3, introGamma: .5, introOff: .6, leaves: true, leafN: 180, leafF: [262, 278, 286, 290], leafR: 1.55, leafPitch: 7, leafSize: .34, leafSpeed: .45, leafFar: 2.2, sphereRefl: .35, sphereReflF: [30, 45, 145, 160], ao: false, cull: true, horizonCos: -.2, horizonF0: 40, horizonF1: 154, smaa: true, smaaThreshold: .025, smaaMaxDPR: 1.5, shadowEvery: 3, bgSpeed: 1.6, bgFps: 30, clearGlass: false, glF0: 204, glF1: 282, glEnd: 332, spinSpeed: .35, spinF0: 284.5, spinF1: 291, clearTint: .25, clearRefl: .7, clearColor: '#f4f7f6', tileGreen: false, xfade: true, xfOn: 291, xfOff: 288, xfDur: 1.4, xfSpan: .4, xfF0: 285, xfF1: 345, greenF0: 204, greenF1: 282, greenF2: 284.5, greenF3: 291, green: '#b4dc94', greenR0: .04, greenR1: .5, greenRefF: 284 }, opts);
   const base = opts.base || '/data/';
   const onp = opts.onProgress || (() => {});
-  const [meta, lights] = await Promise.all([fetch(base + 'anim.json').then(r => r.json()), fetch(base + 'lights.json').then(r => r.json())]);
+  const [meta, lights] = await Promise.all([fetch(base + 'anim.json.gz').then(r => r.arrayBuffer()).then(gunzipMaybe).then(b => JSON.parse(new TextDecoder().decode(b))), fetch(base + 'lights.json.gz').then(r => r.arrayBuffer()).then(gunzipMaybe).then(b => JSON.parse(new TextDecoder().decode(b)))]);
   let got = {}; const tot = () => onp(Object.values(got).reduce((a, b) => a + b, 0));
-  const [animBuf, matteBuf, glassBuf] = await Promise.all([
-    bin(base + 'anim' + (opts.binExt || '.bin'), g => { got.a = g; tot(); }), bin(base + 'tile_matte_l0' + (opts.binExt || '.bin'), g => { got.m = g; tot(); }), bin(base + 'tile_glass' + (opts.binExt || '.bin'), g => { got.g = g; tot(); })]);
+  const [animPk, matteBuf, glassBuf] = await Promise.all([
+    bin(base + 'anim' + (opts.binExt || '.bin.gz'), g => { got.a = g; tot(); }), bin(base + 'tile_matte_l0' + (opts.binExt || '.bin.gz'), g => { got.m = g; tot(); }), bin(base + 'tile_glass' + (opts.binExt || '.bin.gz'), g => { got.g = g; tot(); })]);
+  const animBuf = isPacked(animPk) ? unpackAnim(animPk, meta.offs) : animPk;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
   renderer.setPixelRatio(P.pr);

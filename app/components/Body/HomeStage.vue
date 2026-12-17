@@ -1,22 +1,23 @@
 <template lang="pug">
 .HomeStage(aria-hidden="true")
     canvas(ref="$canvas" :class="{ready}")
-    //- preloader: contorno rosso dell'esagono, centrato dove nascerà la tessera 3D (raggio = 15% dell'altezza)
+    //- preloader: contorno rosso dell'esagono ad angoli arrotondati, centrato dove nascerà la tessera 3D (raggio = 15% dell'altezza)
     svg.pre(ref="$pre" viewBox="-1.15 -1.15 2.3 2.3")
-        polygon.base(:points="HEX")
-        polygon.fill(:points="HEX")
-        polygon.run(:points="HEX" pathLength="1")
+        path.base(:d="HEX")
+        path.fill(:d="HEX")
+        path.run(:d="HEX" pathLength="1")
     .veil(ref="$veil")
     .bord(ref="$bord")
 </template>
 <script setup>
+    import { roundedPath, HEX_PTS } from '~/composables/useHomeIntro';
     // fondale fisso della home: la scena three.js, il velo chiaro dietro il titolo e il bordeaux finale
     const emit = defineEmits(['ready']);
     const $canvas = ref();
     const $veil = ref();
     const $bord = ref();
     const $pre = ref();
-    const HEX = Array.from({ length: 6 }, (_, k) => { const a = Math.PI / 2 + k * Math.PI / 3; return `${Math.cos(a).toFixed(4)},${Math.sin(a).toFixed(4)}`; }).join(' ');
+    const HEX = roundedPath(HEX_PTS);   // contorno ad angoli arrotondati (useHomeIntro)
     const stops = useScrollStops();
     const { frame, idleAt, start, isStarted, sectionIn } = stops;
     if (import.meta.dev && import.meta.client) window.__stops = stops;    // per le verifiche dalla console
@@ -85,7 +86,7 @@
         overflow: visible;
         pointer-events: none;
         animation: preIn .5s ease both;
-        polygon{
+        path{
             fill: none;
             stroke: $rosso;
             stroke-width: .016;    // unità del disegno (1 = raggio): ~2px su 900px d'altezza; niente non-scaling-stroke, se no il tratteggio va in px

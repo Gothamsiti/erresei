@@ -250,31 +250,46 @@ export async function createScene(canvas, opts = {}) {
   scene.add(matte);
 
   // sostenibilità: foglioline bianche (materiale delle tessere) a spirale attorno alla colonna di esagoni
-  const leafShape = new THREE.Shape();
-  leafShape.moveTo(0, -.5); leafShape.quadraticCurveTo(.42, -.12, 0, .5); leafShape.quadraticCurveTo(-.42, -.12, 0, -.5);
-  const leafG = new THREE.ExtrudeGeometry(leafShape, { depth: .03, bevelEnabled: true, bevelThickness: .025, bevelSize: .03, bevelSegments: 3, curveSegments: 14 });
-  leafG.translate(0, 0, -.015);
-  { const pa = leafG.attributes.position; for (let i = 0; i < pa.count; i++) { const y = pa.getY(i), x = pa.getX(i); pa.setZ(i, pa.getZ(i) + .18 * x * x * 4 - .08 * y * y); } leafG.computeVertexNormals(); }   // incurvata
+  // foglia "a cuscino": sezione a lente chiusa attorno, piega centrale a V (nervatura), punta e base appuntite, senza gambo
+  function leafGeom(w, q, fold, bend, curl) {
+    const NS = 28, NA = 20, pos = [], idx = [];   // NS lungo la foglia, NA attorno alla sezione
+    for (let r = 0; r <= NS; r++) {
+      const s = r / NS, y = s - .5, sq = Math.pow(s, q);
+      const W = w * Math.pow(Math.sin(Math.PI * sq), .8), T = .035 * Math.pow(W / w, .6);
+      for (let c = 0; c < NA; c++) {
+        const ph = c / NA * 2 * Math.PI, x = W * Math.cos(ph), sn = Math.sin(ph);
+        const mid = fold * Math.sqrt(x * x + 4e-4) - curl * y * y;               // piega a V + incurvatura longitudinale
+        const vein = sn > 0 ? -.016 * Math.exp(-(x * x) / 4e-4) * (W / w) : 0;  // solco della nervatura sopra
+        pos.push(x + bend * y * y, y, mid + T * sn + vein);
+      }
+    }
+    for (let r = 0; r < NS; r++) for (let c = 0; c < NA; c++) { const a = r * NA + c, b = r * NA + (c + 1) % NA, d = a + NA, e = b + NA; idx.push(a, b, d, b, e, d); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  }
+  const leafVar = [[.25, .8, .24, 0, .12], [.19, .85, .28, .03, .18], [.31, .75, .2, 0, .08], [.23, .8, .26, .09, .2]];   // w, q, piega, storta, curva
   const leafMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(BG, BG, BG), roughness: .7, metalness: 0, specularIntensity: .7, sheen: P.sheen, envMap: envMatte, envMapIntensity: P.matteEnv, side: THREE.DoubleSide, transparent: true });
   leafMat.onBeforeCompile = (sh) => {   // opacità per foglia (attributo d'istanza)
     sh.vertexShader = sh.vertexShader.replace('#include <common>', 'attribute float aLA; varying float vLA;\n#include <common>').replace('#include <begin_vertex>', '#include <begin_vertex>\n vLA = aLA;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', 'varying float vLA;\n#include <common>').replace('#include <alphatest_fragment>', 'diffuseColor.a *= vLA; if (diffuseColor.a < .004) discard;\n#include <alphatest_fragment>');
   };
-  const leafA = new THREE.InstancedBufferAttribute(new Float32Array(P.leafN), 1); leafA.setUsage(THREE.DynamicDrawUsage); leafG.setAttribute('aLA', leafA);
-  const leaves = new THREE.InstancedMesh(leafG, leafMat, P.leafN);
-  leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage); leaves.frustumCulled = false; leaves.count = 0; leaves.visible = false;
-  scene.add(leaves);
+  const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  const leafV = new Uint8Array(P.leafN), leafJ = new Uint16Array(P.leafN), leafCnt = leafVar.map(() => 0);
+  for (let i = 0; i < P.leafN; i++) { leafV[i] = Math.floor(hash(i + 37) * leafVar.length); leafJ[i] = leafCnt[leafV[i]]++; }
+  const leaves = leafVar.map((v, k) => {
+    const g = leafGeom(...v), A = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, leafCnt[k])), 1); A.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aLA', A);
+    const m = new THREE.InstancedMesh(g, leafMat, Math.max(1, leafCnt[k])); m.userData.aLA = A;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; m.visible = false; scene.add(m); return m;
+  });
   const lfM = new THREE.Matrix4(), lfC = new THREE.Vector3(), lfA = new THREE.Vector3(), lfE1 = new THREE.Vector3(), lfE2 = new THREE.Vector3(), lfR = new THREE.Vector3(), lfT = new THREE.Vector3(), lfX = new THREE.Vector3(), lfP = new THREE.Vector3(), lfQ = new THREE.Quaternion();
   let leafPh = 0, leafT = null, leafIn = null;
   function setLeafIn(v) { if (v !== leafIn) { leafIn = v; curF = -1; dirty = true; } }
-  const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
   function leavesApply(f, tt, n) {
     // entrata: dallo scroll (setLeafIn) se impostata, altrimenti dai fotogrammi; uscita sempre dai fotogrammi, prima del rosso
     const lin = leafIn ?? sstep(P.leafF[0], P.leafF[1], f);
     const lw = P.leaves ? lin * (1 - sstep(P.leafF[2], P.leafF[3], f)) : 0;
     if (leafT !== null && !xfRM.matches) leafPh += Math.max(0, Math.min(.1, tt - leafT)) * P.leafSpeed;
     leafT = tt;
-    leaves.visible = lw > 0 && n > 1; if (!leaves.visible) { leaves.count = 0; return; }
+    const on = lw > 0 && n > 1; for (const m of leaves) { m.visible = on; m.count = 0; } if (!on) return;
     // asse della colonna: Z locale delle tessere (come la rotazione), estensione dalle proiezioni dei centri
     lfC.set(0, 0, 0); for (let i = 0; i < n; i++) lfC.x += tmpM[i * 16 + 12], lfC.y += tmpM[i * 16 + 13], lfC.z += tmpM[i * 16 + 14]; lfC.divideScalar(n);
     lfA.set(tmpM[8], tmpM[9], tmpM[10]); const hexR = gMhalf * Math.hypot(tmpM[0], tmpM[1], tmpM[2]); lfA.normalize();
@@ -293,10 +308,10 @@ export async function createScene(canvas, opts = {}) {
       lfT.applyAxisAngle(lfR, .5 + .35 * Math.sin(tt * 1.3 + i * 1.7));           // fruscio
       lfX.crossVectors(lfT, lfR).normalize(); const Z = lfR.clone().crossVectors(lfX, lfT);
       lfM.makeBasis(lfX, lfT, Z); lfQ.setFromRotationMatrix(lfM);
-      lfM.compose(lfP, lfQ, lfX.set(sz * sc, sz * sc * 1.6, sz * sc));
-      leaves.setMatrixAt(i, lfM); leafA.array[i] = a;
+      lfM.compose(lfP, lfQ, lfX.setScalar(sz * sc * 1.6));
+      const m = leaves[leafV[i]]; m.setMatrixAt(leafJ[i], lfM); m.userData.aLA.array[leafJ[i]] = a;
     }
-    leaves.count = N; leaves.instanceMatrix.needsUpdate = true; leafA.needsUpdate = true;
+    leaves.forEach((m, k) => { m.count = leafCnt[k]; m.instanceMatrix.needsUpdate = true; m.userData.aLA.needsUpdate = true; });
     leafMat.envMapIntensity = matte.material.envMapIntensity;
   }
 

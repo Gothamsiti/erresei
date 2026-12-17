@@ -36,6 +36,17 @@ export const LAST_FRAME = 387;
 const TEXT_EXIT = .15;
 // attesa prima dell'aggancio alla sosta più vicina, in secondi
 const SNAP_DELAY = 1;
+// scrollata secca: se in FLICK_MS si accumulano più di FLICK_PX (rotellina/trackpad) si passa alla sosta successiva/precedente.
+// Un solo scatto di rotellina (~100px) o lo scroll lento del trackpad restano scroll normale
+const FLICK_PX = 260;
+const FLICK_MS = 220;
+const BURST_GAP = 180;          // ms senza eventi wheel che chiudono una raffica (la coda d'inerzia del trackpad ne fa parte)
+const SWIPE_V = 1.1;            // touch: velocità minima a fine swipe, px/ms
+const SWIPE_PX = 50;
+// durata del salto: secondi per altezza di schermo percorsa, con minimo e massimo (l'animazione della transizione deve vedersi)
+const JUMP_PER_VH = 1.3;
+const JUMP_MIN = 1.8;
+const JUMP_MAX = 4;
 
 // stato di modulo: esiste solo nel browser (le sezioni si registrano in onMounted)
 const stops: Stop[] = [];
@@ -110,6 +121,61 @@ function nearestRest(y: number) {
     return targets.reduce((best, v) => Math.abs(v - y) < Math.abs(best - y) ? v : best, y + Infinity);
 }
 
+// punti di sosta in ordine: cima (intro), ogni sezione con i testi visibili, fondo pagina
+function restPoints() {
+    const vh = innerHeight, max = ScrollTrigger.maxScroll(window);
+    const pts = [0, ...marks.map(m => Math.min(max, m.b + Math.min(vh * .3, (m.e - m.b) * .3)))];
+    if (max > pts[pts.length - 1]! + vh * .5) pts.push(max);
+    return pts;
+}
+
+let jump: gsap.core.Tween | null = null;
+function jumpFrom(y: number, dir: number) {
+    const pts = restPoints();
+    const gap = innerHeight * .5;   // soste più vicine di mezzo schermo hanno la stessa inquadratura: si va alla successiva
+    const target = dir > 0 ? pts.find(p => p > y + gap) : [...pts].reverse().find(p => p < y - gap);
+    if (target == null) return false;
+    jump?.kill();
+    const proxy = { y: scrollY };
+    const go = () => window.scrollTo({ top: proxy.y, behavior: 'instant' as ScrollBehavior });
+    if (reducedMotion()) { proxy.y = target; go(); return true; }
+    const dur = Math.max(JUMP_MIN, Math.min(JUMP_MAX, Math.abs(target - scrollY) / innerHeight * JUMP_PER_VH));
+    jump = gsap.to(proxy, { y: target, duration: dur, ease: 'sine.inOut', onUpdate: go, onComplete: () => { jump = null; } });
+    return true;
+}
+
+// rotellina e trackpad: una raffica di eventi è un gesto; se è secca salta, e il resto della raffica (inerzia) non scorre
+let bT = 0, bT0 = 0, bY = 0, bSum = 0, bFired = false;
+function onWheel(e: WheelEvent) {
+    if (e.ctrlKey) return;                                   // zoom del trackpad
+    const now = performance.now();
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+    if (now - bT > BURST_GAP) { bT0 = now; bY = scrollY; bSum = 0; bFired = false; }
+    bT = now;
+    if (bFired || jump) { e.preventDefault(); return; }
+    bSum += dy;
+    if (now - bT0 <= FLICK_MS && Math.abs(bSum) > FLICK_PX && jumpFrom(bY, Math.sign(bSum))) { bFired = true; e.preventDefault(); }
+}
+
+// touch: swipe veloce a fine gesto
+let tY = 0, tPts: { y: number; t: number }[] = [];
+function onTouchStart(e: TouchEvent) {
+    jump?.kill(); jump = null;
+    tY = scrollY; tPts = [{ y: e.touches[0]!.clientY, t: performance.now() }];
+}
+function onTouchMove(e: TouchEvent) {
+    if (jump) { e.preventDefault(); return; }
+    tPts.push({ y: e.touches[0]!.clientY, t: performance.now() });
+    if (tPts.length > 8) tPts.shift();
+}
+function onTouchEnd() {
+    if (tPts.length < 2) return;
+    const a = tPts[0]!, b = tPts[tPts.length - 1]!, now = performance.now();
+    if (now - b.t > 80) return;                               // dito fermo prima di alzarlo: niente salto
+    const v = (a.y - b.y) / Math.max(1, b.t - a.t), dist = Math.abs(tPts[0]!.y - b.y);
+    if (Math.abs(v) > SWIPE_V && dist > SWIPE_PX) jumpFrom(tY, Math.sign(v));
+}
+
 function setFx(m: Mark, on: boolean, past: boolean) {
     m.fx.forEach(el => {
         el.classList.toggle('on', on);
@@ -158,12 +224,21 @@ function start() {
             onToggle: self => setFx(marks[i]!, self.isActive, !marks[i]!.keep && !self.isActive && self.progress >= 1),
         }));
     });
+    addEventListener('wheel', onWheel, { passive: false });
+    addEventListener('touchstart', onTouchStart, { passive: true });
+    addEventListener('touchmove', onTouchMove, { passive: false });
+    addEventListener('touchend', onTouchEnd, { passive: true });
     ScrollTrigger.refresh();
 }
 
 function stop() {
     triggers.forEach(t => t.kill());
     triggers = [];
+    jump?.kill(); jump = null;
+    removeEventListener('wheel', onWheel);
+    removeEventListener('touchstart', onTouchStart);
+    removeEventListener('touchmove', onTouchMove);
+    removeEventListener('touchend', onTouchEnd);
     ScrollTrigger.removeEventListener('refreshInit', layout);
     started = false;
 }

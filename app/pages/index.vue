@@ -19,7 +19,8 @@
     position: relative;
     z-index: 1;
     transition: filter $dt $de;
-    filter: blur(0);
+    // niente filtro a riposo: un filter qualsiasi (anche blur(0)) fa da contenitore ai .pin position: fixed dei testi
+    filter: none;
     .scene{
         position: relative;
     }

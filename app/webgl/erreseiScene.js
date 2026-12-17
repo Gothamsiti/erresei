@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { N8AOPass } from 'n8ao';
 
 const C = new THREE.Matrix4().set(1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,0,0,1);
@@ -73,19 +74,77 @@ function emitterScene(lights, filter, opts) {
 }
 
 // ---------- materiale matte ----------
-function matteMaterial(envMap, P) {
+// U: uniformi del verde di sostenibilità (le tessere virano al verde allontanandosi dal rosso)
+function matteMaterial(envMap, P, U) {
   const m = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(BG, BG, BG), roughness: .7, metalness: 0,
     specularIntensity: .7, sheen: P.sheen,
     envMap, envMapIntensity: P.matteEnv, alphaToCoverage: true });
   m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', 'attribute float aAlpha; varying float vAlpha;\n#include <common>')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vAlpha = aAlpha;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', 'varying float vAlpha;\n#include <common>')
-      .replace('#include <alphatest_fragment>', 'diffuseColor.a *= vAlpha; if (diffuseColor.a < .004) discard;\n#include <alphatest_fragment>');
+    Object.assign(s.uniforms, U);
+    s.vertexShader = s.vertexShader.replace('#include <common>', 'attribute float aAlpha; varying float vAlpha; varying float vGreen;\nuniform vec3 uMainP; uniform float uGR, uGR0, uGR1, uGreenW, uGlassW;\nfloat glassOf(float g, float d){ float a = d * .6; return smoothstep(a, a + .4, g); }\n#include <common>')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vAlpha = aAlpha * (1. - glassOf(uGlassW, distance(instanceMatrix[3].xyz, uMainP) / uGR));\n vGreen = uGreenW * smoothstep(uGR0, uGR1, distance(instanceMatrix[3].xyz, uMainP) / uGR);');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', 'varying float vAlpha; varying float vGreen; uniform vec3 uGreen; uniform float uDither;\n#include <common>')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, uGreen, vGreen);')
+      .replace('#include <alphatest_fragment>', 'diffuseColor.a *= vAlpha; if (diffuseColor.a < .004) discard;\n if (uDither > .5 && vAlpha < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))))) discard;\n#include <alphatest_fragment>');
   };
   return m;
 }
+
+// ---------- vetro chiaro (sostenibilità): le tessere opache diventano vetro trasparente sullo sfondo ----------
+// due passate come il vetro rosso (moltiplica lo sfondo, poi somma i riflessi): sono commutative, quindi niente ordinamento
+const clearVS = `
+attribute float aAlpha; uniform vec3 uMainP; uniform float uGR, uGR0, uGR1, uGlassW;
+float glassOf(float g, float d){ float a = d * .6; return smoothstep(a, a + .4, g); }
+varying vec3 vN; varying vec3 vW; varying float vA; varying float vG;
+void main(){
+  mat4 m = modelMatrix * instanceMatrix;
+  vec4 w = m * vec4(position,1.);
+  vW = w.xyz; vN = normalize(mat3(m) * normal); vA = aAlpha * glassOf(uGlassW, distance(instanceMatrix[3].xyz, uMainP) / uGR);
+  vG = smoothstep(uGR0, uGR1, distance(instanceMatrix[3].xyz, uMainP) / uGR);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const clearFS = `
+uniform samplerCube envW; uniform samplerCube envFar; uniform sampler2D tDepth; uniform vec2 dRes;
+uniform float useDepth, pass, uGlassW, kFar, tint, refl; uniform vec3 uGreen, clr;
+varying vec3 vN; varying vec3 vW; varying float vA; varying float vG;
+void main(){
+  if (useDepth > .5 && gl_FragCoord.z > texture2D(tDepth, gl_FragCoord.xy / dRes).r + 1e-7) discard;
+  vec3 N = normalize(vN); vec3 V = normalize(cameraPosition - vW);
+  if (!gl_FrontFacing) N = -N;
+  float nv = clamp(abs(dot(N,V)),0.,1.);
+  float F = .04 + .46*pow(1.-nv,5.);
+  float a = vA;
+  vec3 c = mix(clr, uGreen, vG);
+  if (pass < .5) {
+    vec3 T = mix(vec3(1.), c, tint + .45*(1.-nv)) * (1.-F);
+    gl_FragColor = vec4(mix(vec3(1.), T, a), 1.);
+  } else {
+    vec3 R = reflect(-V, N);
+    vec3 e = textureCube(envW, R).rgb + textureCube(envFar, R).rgb * kFar;
+    gl_FragColor = vec4((e*F*refl + c*.03*(1.-nv)) * a, 1.);
+  }
+}`;
+
+// ---------- sfondo: quad a tutto schermo dietro alle tessere ----------
+// sfumature lente di bianchi e grigi chiari (macchie morbide che derivano, con il dominio leggermente deformato);
+const natVS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, .99999, 1.); }';
+const natFS = `
+uniform float t, asp;
+varying vec2 vUv;
+float blob(vec2 p, vec2 c, float r){ vec2 d = p - c; return exp(-dot(d, d) / (r * r)); }
+void main(){
+  vec2 p = vUv; p.x *= asp;
+  p += .07 * vec2(sin(p.y * 3.1 + t * .13), sin(p.x * 2.7 - t * .11));
+  vec3 col = vec3(.880, .884, .892);                                                              // #e0e1e3
+  col = mix(col, vec3(.780, .788, .808), blob(p, vec2(asp * (.82 + .12 * cos(t * .06 + 1.)), .28 + .16 * sin(t * .08)), .55));        // grigio freddo
+  col = mix(col, vec3(.835, .824, .806), .95 * blob(p, vec2(asp * (.12 + .10 * cos(t * .05 + 3.)), .18 + .12 * sin(t * .06)), .5));    // grigio caldo
+  col = mix(col, vec3(1.), .95 * blob(p, vec2(asp * (.28 + .16 * sin(t * .07)), .74 + .13 * cos(t * .05)), .6));                      // bianco
+  col = mix(col, vec3(.985, .985, .98), .9 * blob(p, vec2(asp * (.58 + .2 * sin(t * .045 + 2.)), .52 + .2 * cos(t * .055 + .5)), .42)); // bianco caldo
+  col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + t) * 43758.5453) - .5) / 255.;   // grana contro il banding
+  col = pow(col, vec3(2.2));                                                                       // sRGB -> lineare
+  gl_FragColor = vec4(col, 1.);
+}`;
 
 // ---------- materiale vetro (replica del nodo Vetro_Bordeaux_Satinato) ----------
 const glassVS = `
@@ -101,7 +160,13 @@ uniform samplerCube envW; uniform samplerCube envFar; uniform samplerCube envNea
 uniform sampler2D tDepth; uniform vec2 dRes; uniform float useDepth;
 uniform float bf, backOn, kW, kFar, kNear, emis, pass, isMain, refl, coat, tPow, envFlip, fMax, haze;
 uniform mat3 nearRot; uniform mat3 envRot; uniform float fade;
+uniform float gw;   // sostenibilità: il vetro bordeaux vira al verde
+uniform float vis;  // peso della tessera nella dissolvenza bianco -> rosso
 varying vec3 vObj; varying vec3 vN; varying vec3 vW;
+vec3 ramp3g(float t){
+  vec3 a=vec3(.10,.60,.16), b=vec3(.02,.26,.05), c=vec3(.003,.06,.01);
+  return t<.6 ? mix(a,b,clamp(t/.6,0.,1.)) : mix(b,c,clamp((t-.6)/.4,0.,1.));
+}
 vec3 ramp3(float t){
   vec3 a=vec3(.72,.04,.11), b=vec3(.3,.006,.03), c=vec3(.06,0.,.006);
   return t<.6 ? mix(a,b,clamp(t/.6,0.,1.)) : mix(b,c,clamp((t-.6)/.4,0.,1.));
@@ -113,25 +178,28 @@ void main(){
   if (!gl_FrontFacing) N = -N;
   float nv = clamp(abs(dot(N,V)),0.,1.);
   float facing = sqrt(1.-nv);                     // Layer Weight, blend .25
-  vec3 fres = mix(vec3(1.), vec3(.6,.18,.24), facing);
-  vec3 rad = ramp3(length(vObj - vec3(-.18,.22,0.)));
+  vec3 fres = mix(vec3(1.), mix(vec3(.6,.18,.24), vec3(.22,.62,.30), gw), facing);
+  float rr = length(vObj - vec3(-.18,.22,0.));
+  vec3 rad = mix(ramp3(rr), ramp3g(rr), gw);
   vec3 base = rad * fres;
   float F = .03 + (fMax-.03)*pow(1.-nv,5.);       // IOR 1.52, specular .35
   float Fc = coat * (.04 + (fMax-.04)*pow(1.-nv,5.));
   if (pass < .5) {                                 // passata 1: trasmissione (moltiplica lo sfondo)
     vec3 T = pow(base, vec3(tPow * (backOn > .5 ? .5 : 1.))) * (1.-F) * (1.-Fc);
-    gl_FragColor = vec4(mix(vec3(1.), T, isMain > .5 ? fade : 1.), 1.);
+    gl_FragColor = vec4(mix(vec3(1.), T, (isMain > .5 ? fade : 1.) * vis), 1.);
   } else {                                         // passata 2: emissione + riflessi
     vec3 R = envRot * reflect(-V, N);   // con la camera ruotata, i riflessi restano quelli dell'inquadratura originale
     vec3 e = env(envW,R)*kW + env(envFar,R)*kFar;
     if (isMain > .5) e += env(envNear, nearRot*R)*kNear;
+    e = mix(e, vec3(dot(e, vec3(.2126,.7152,.0722))) * vec3(.85,1.,.9), gw);   // in verde i riflessi rosati delle luci diventano neutri
     vec3 col = rad*emis + e*(F+Fc)*refl + vec3(haze);
-    gl_FragColor = vec4(col * (isMain > .5 ? fade : 1.), 1.);
+    gl_FragColor = vec4(col * (isMain > .5 ? fade : 1.) * vis, 1.);
   }
 }`;
 
 export async function createScene(canvas, opts = {}) {
-  const P = Object.assign({ shadowSoft: 6, k: 1, matteEnv: 1, worldK: 1, emis: .5, refl: .2, coat: .35, tPow: 2.7, aoRadius: 1.2, aoIntensity: 2.2, aoDist: .8, quality: 'Medium', halfRes: true, nShadow: 3, sheen: 0, pr: Math.min(2, devicePixelRatio || 1), backFaces: false, envFlip: 1, fMax: .4, haze: .004, kW: 1, kFarM: 1.8, kNearM: 1, envA: 1, envB: 1.4, envF0: 180, envF1: 200, aoA: 2.2, aoB: 1.6, orbit: 40, orbitEl: 0, orbitS0: 6, orbitS1: 92, orbitF0: 100, orbitF1: 170, zoomOut: .22, envRotMode: -1 }, opts);
+  const P = Object.assign({ shadowSoft: 6, k: 1, matteEnv: 1, worldK: 1, emis: .5, refl: .2, coat: .35, tPow: 2.7, aoRadius: 1.2, aoIntensity: 2.2, aoDist: .8, quality: 'Medium', halfRes: true, nShadow: 3, sheen: 0, pr: Math.min(2, devicePixelRatio || 1), backFaces: false, envFlip: 1, fMax: .4, haze: .004, kW: 1, kFarM: 1.8, kNearM: 1, envA: 1, envB: 1.4, envF0: 180, envF1: 200, aoA: 2.2, aoB: 1.6, orbit: 40, orbitEl: 0, orbitS0: 6, orbitS1: 92, orbitF0: 100, orbitF1: 170, zoomOut: .22, envRotMode: -1,
+    leaves: true, leafN: 180, leafF: [262, 278, 286, 290], leafR: 1.55, leafPitch: 7, leafSize: .34, leafSpeed: .45, leafFar: 2.2, sphereRefl: .35, sphereReflF: [30, 45, 145, 160], ao: false, cull: true, horizonCos: -.2, horizonF0: 40, horizonF1: 154, smaa: true, smaaThreshold: .025, smaaMaxDPR: 1.5, shadowEvery: 3, bgSpeed: 1.6, bgFps: 30, clearGlass: false, glF0: 204, glF1: 282, glEnd: 332, spinSpeed: .35, spinF0: 284.5, spinF1: 291, clearTint: .25, clearRefl: .7, clearColor: '#f4f7f6', tileGreen: false, xfade: true, xfOn: 291, xfOff: 288, xfDur: 1.4, xfSpan: .4, xfF0: 285, xfF1: 345, greenF0: 204, greenF1: 282, greenF2: 284.5, greenF3: 291, green: '#b4dc94', greenR0: .04, greenR1: .5, greenRefF: 284 }, opts);
   const base = opts.base || '/data/';
   const onp = opts.onProgress || (() => {});
   const [meta, lights] = await Promise.all([fetch(base + 'anim.json').then(r => r.json()), fetch(base + 'lights.json').then(r => r.json())]);
@@ -172,12 +240,62 @@ export async function createScene(canvas, opts = {}) {
 
   // tessere matte
   const gM = geomFrom(matteBuf), gG = geomFrom(glassBuf);
+  gM.computeBoundingBox(); const gMhalf = (gM.boundingBox.max.x - gM.boundingBox.min.x) / 2;
   const MAXI = 1400;
-  const matte = new THREE.InstancedMesh(gM, matteMaterial(envMatte, P), MAXI);
+  const UG = { uMainP: { value: new THREE.Vector3() }, uGR: { value: 1 }, uGR0: { value: P.greenR0 }, uGR1: { value: P.greenR1 }, uGreenW: { value: 0 }, uGlassW: { value: 0 }, uDither: { value: 0 }, uGreen: { value: new THREE.Color(P.green) } };
+  const matte = new THREE.InstancedMesh(gM, matteMaterial(envMatte, P, UG), MAXI);
   const aAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAXI), 1); aAlpha.setUsage(THREE.DynamicDrawUsage);
   gM.setAttribute('aAlpha', aAlpha);
   matte.instanceMatrix.setUsage(THREE.DynamicDrawUsage); matte.frustumCulled = false; matte.count = 0;
   scene.add(matte);
+
+  // sostenibilità: foglioline bianche (materiale delle tessere) a spirale attorno alla colonna di esagoni
+  const leafShape = new THREE.Shape();
+  leafShape.moveTo(0, -.5); leafShape.quadraticCurveTo(.42, -.12, 0, .5); leafShape.quadraticCurveTo(-.42, -.12, 0, -.5);
+  const leafG = new THREE.ExtrudeGeometry(leafShape, { depth: .03, bevelEnabled: true, bevelThickness: .025, bevelSize: .03, bevelSegments: 3, curveSegments: 14 });
+  leafG.translate(0, 0, -.015);
+  { const pa = leafG.attributes.position; for (let i = 0; i < pa.count; i++) { const y = pa.getY(i), x = pa.getX(i); pa.setZ(i, pa.getZ(i) + .18 * x * x * 4 - .08 * y * y); } leafG.computeVertexNormals(); }   // incurvata
+  const leafMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(BG, BG, BG), roughness: .7, metalness: 0, specularIntensity: .7, sheen: P.sheen, envMap: envMatte, envMapIntensity: P.matteEnv, side: THREE.DoubleSide, transparent: true });
+  leafMat.onBeforeCompile = (sh) => {   // opacità per foglia (attributo d'istanza)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', 'attribute float aLA; varying float vLA;\n#include <common>').replace('#include <begin_vertex>', '#include <begin_vertex>\n vLA = aLA;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', 'varying float vLA;\n#include <common>').replace('#include <alphatest_fragment>', 'diffuseColor.a *= vLA; if (diffuseColor.a < .004) discard;\n#include <alphatest_fragment>');
+  };
+  const leafA = new THREE.InstancedBufferAttribute(new Float32Array(P.leafN), 1); leafA.setUsage(THREE.DynamicDrawUsage); leafG.setAttribute('aLA', leafA);
+  const leaves = new THREE.InstancedMesh(leafG, leafMat, P.leafN);
+  leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage); leaves.frustumCulled = false; leaves.count = 0; leaves.visible = false;
+  scene.add(leaves);
+  const lfM = new THREE.Matrix4(), lfC = new THREE.Vector3(), lfA = new THREE.Vector3(), lfE1 = new THREE.Vector3(), lfE2 = new THREE.Vector3(), lfR = new THREE.Vector3(), lfT = new THREE.Vector3(), lfX = new THREE.Vector3(), lfP = new THREE.Vector3(), lfQ = new THREE.Quaternion();
+  let leafPh = 0, leafT = null;
+  const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  function leavesApply(f, tt, n) {
+    const lw = P.leaves ? bump(P.leafF[0], P.leafF[1], P.leafF[2], P.leafF[3], f) : 0;
+    if (leafT !== null && !xfRM.matches) leafPh += Math.max(0, Math.min(.1, tt - leafT)) * P.leafSpeed;
+    leafT = tt;
+    leaves.visible = lw > 0 && n > 1; if (!leaves.visible) { leaves.count = 0; return; }
+    // asse della colonna: Z locale delle tessere (come la rotazione), estensione dalle proiezioni dei centri
+    lfC.set(0, 0, 0); for (let i = 0; i < n; i++) lfC.x += tmpM[i * 16 + 12], lfC.y += tmpM[i * 16 + 13], lfC.z += tmpM[i * 16 + 14]; lfC.divideScalar(n);
+    lfA.set(tmpM[8], tmpM[9], tmpM[10]); const hexR = gMhalf * Math.hypot(tmpM[0], tmpM[1], tmpM[2]); lfA.normalize();
+    let lo = 1e9, hi = -1e9; for (let i = 0; i < n; i++) { const v = (tmpM[i * 16 + 12] - lfC.x) * lfA.x + (tmpM[i * 16 + 13] - lfC.y) * lfA.y + (tmpM[i * 16 + 14] - lfC.z) * lfA.z; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    lfE1.set(0, 1, 0).cross(lfA); if (lfE1.lengthSq() < 1e-4) lfE1.set(1, 0, 0).cross(lfA); lfE1.normalize(); lfE2.crossVectors(lfA, lfE1);
+    const R = hexR * P.leafR, len = hi - lo, turns = len / (hexR * P.leafPitch), sz = hexR * P.leafSize, N = P.leafN;
+    for (let i = 0; i < N; i++) {
+      const strand = i % 2, u = (Math.floor(i / 2) + hash(i) * .6) / (N / 2), h = hash(i + 91);
+      const a = sstep(u * .55, u * .55 + .45, lw), k = 1 - a, sc = .75 + .35 * h;   // appaiono una dopo l'altra lungo la colonna
+      const far = P.leafFar * k * k * (3 - 2 * k);                                     // e arrivano da lontano, avvicinandosi all'asse
+      const ang = 2 * Math.PI * turns * u + strand * Math.PI + leafPh + h * .5;
+      const c = Math.cos(ang), sn = Math.sin(ang);
+      lfR.copy(lfE1).multiplyScalar(c).addScaledVector(lfE2, sn);                 // radiale
+      lfP.copy(lfC).addScaledVector(lfA, lo + u * len).addScaledVector(lfR, R * (1 + .12 * (h - .5) + far));
+      lfT.copy(lfE1).multiplyScalar(-sn).addScaledVector(lfE2, c).multiplyScalar(2 * Math.PI * R * turns / len).add(lfA).normalize();   // tangente all'elica
+      lfT.applyAxisAngle(lfR, .5 + .35 * Math.sin(tt * 1.3 + i * 1.7));           // fruscio
+      lfX.crossVectors(lfT, lfR).normalize(); const Z = lfR.clone().crossVectors(lfX, lfT);
+      lfM.makeBasis(lfX, lfT, Z); lfQ.setFromRotationMatrix(lfM);
+      lfM.compose(lfP, lfQ, lfX.set(sz * sc, sz * sc * 1.6, sz * sc));
+      leaves.setMatrixAt(i, lfM); leafA.array[i] = a;
+    }
+    leaves.count = N; leaves.instanceMatrix.needsUpdate = true; leafA.needsUpdate = true;
+    leafMat.envMapIntensity = matte.material.envMapIntensity;
+  }
 
   // ombre: prisma esagonale leggero, visibile solo alle camere delle ombre (layer 1)
   const pr = new THREE.CylinderGeometry(.95, .95, .3, 6, 1); pr.rotateX(Math.PI / 2); pr.rotateZ(Math.PI / 2); pr.translate(0, 0, .04);
@@ -185,7 +303,12 @@ export async function createScene(canvas, opts = {}) {
   caster.instanceMatrix = matte.instanceMatrix; caster.castShadow = true; caster.frustumCulled = false; caster.layers.set(1); caster.count = 0;
   scene.add(caster);
   matte.receiveShadow = true;
-  renderer.shadowMap.enabled = P.shadows !== false; renderer.shadowMap.type = THREE.VSMShadowMap; renderer.shadowMap.autoUpdate = true;
+  // con VSM three disegna nella mappa d'ombra anche chi riceve ombra (e il caster sul layer 1 non passa il filtro della camera principale):
+  // le ombre le fanno le tessere stesse. Nel passaggio delle ombre disegno anche quelle fuori quadro (in coda al buffer)
+  let matteDrawN = 0, matteShadowN = 0;
+  matte.onBeforeShadow = () => { matte.count = matteShadowN; };
+  matte.onAfterShadow = () => { matte.count = matteDrawN; };
+  renderer.shadowMap.enabled = P.shadows !== false; renderer.shadowMap.type = THREE.VSMShadowMap; renderer.shadowMap.autoUpdate = false;   // aggiornate in setFrame, solo quando serve
   const dirLights = [];
   for (const L of lights) {
     if (L.solo_vetro || L.space !== 'world') continue;
@@ -221,11 +344,11 @@ export async function createScene(canvas, opts = {}) {
   }
 
   // vetro: due passate per tessera (moltiplica, poi somma), ordinate dal fondo
-  const gEnvRot = { value: new THREE.Matrix3() }, gFade = { value: 1 }; let popS = 1;
+  const gEnvRot = { value: new THREE.Matrix3() }, gFade = { value: 1 }, gGreen = { value: 0 }; let popS = 1;
   const gDepth = { value: null }, gRes = { value: new THREE.Vector2(1, 1) }, gUse = { value: 0 };
   const gScene = P.ao === false ? scene : new THREE.Scene();
   const gU = () => ({ tDepth: gDepth, dRes: gRes, useDepth: gUse, envW: { value: envW }, envFar: { value: envFar }, envNear: { value: envNear }, kW: { value: 1 }, kFar: { value: 1 }, kNear: { value: 1 },
-    emis: { value: P.emis }, pass: { value: 0 }, isMain: { value: 0 }, refl: { value: P.refl }, coat: { value: P.coat }, tPow: { value: P.tPow }, bf: { value: 0 }, backOn: { value: P.backFaces ? 1 : 0 }, fMax: { value: P.fMax }, haze: { value: P.haze }, envFlip: { value: P.envFlip }, nearRot: { value: new THREE.Matrix3() }, envRot: gEnvRot, fade: gFade });
+    emis: { value: P.emis }, pass: { value: 0 }, isMain: { value: 0 }, refl: { value: P.refl }, coat: { value: P.coat }, tPow: { value: P.tPow }, bf: { value: 0 }, backOn: { value: P.backFaces ? 1 : 0 }, fMax: { value: P.fMax }, haze: { value: P.haze }, envFlip: { value: P.envFlip }, nearRot: { value: new THREE.Matrix3() }, envRot: gEnvRot, fade: gFade, gw: gGreen, vis: { value: 1 } });
   const pool = [];
   function glassPair(main) {
     const u = gU(); u.isMain.value = main ? 1 : 0;
@@ -243,6 +366,18 @@ export async function createScene(canvas, opts = {}) {
   }
   const mainPair = glassPair(true);
   for (let i = 0; i < 64; i++) pool.push(glassPair(false));
+  for (const p of pool) { const g0 = { value: 0 }; for (const u of [p.u, p.uB, p.uBa, p.uBb]) u.gw = g0; }   // il verde è solo della tessera principale
+  const clearU = (pass) => Object.assign({}, UG, { tDepth: gDepth, dRes: gRes, useDepth: gUse, envW: { value: envW }, envFar: { value: envFar }, kFar: gClearKFar,
+    pass: { value: pass }, tint: { value: P.clearTint }, refl: { value: P.clearRefl }, clr: { value: new THREE.Color(P.clearColor) } });
+  const gClearKFar = { value: 1 };
+  const clearMesh = (pass) => {
+    const m = new THREE.ShaderMaterial({ uniforms: clearU(pass), vertexShader: clearVS, fragmentShader: clearFS, transparent: true, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: pass ? THREE.OneFactor : THREE.ZeroFactor, blendDst: pass ? THREE.OneFactor : THREE.SrcColorFactor, blendEquation: THREE.AddEquation });
+    const x = new THREE.InstancedMesh(gM, m, MAXI);
+    x.instanceMatrix = matte.instanceMatrix; x.frustumCulled = false; x.count = 0; x.visible = false; x.renderOrder = 900 + pass;
+    gScene.add(x); return x;
+  };
+  const clearA = clearMesh(0), clearB = clearMesh(1);
 
   // decodifica fotogrammi
   const NF = meta.offs.length - 1, dv = new DataView(animBuf), STR = 24;
@@ -280,7 +415,76 @@ export async function createScene(canvas, opts = {}) {
     return qa;
   }
 
-  let lens = 50, aspect = 16 / 9;
+  // verde: la distanza di riferimento è quella della tessera opaca più lontana dal rosso nella sosta della diagonale
+  {
+    const mb = new THREE.Matrix4(); readFrame(Math.round(P.greenRefF) - 1, FA); mainAt(P.greenRefF, mb); const mp = new THREE.Vector3().setFromMatrixPosition(mb); let r = 0;
+    for (let i = 0; i < FA.n; i++) if (FA.fl[i] === 0 && FA.al[i] > .004) r = Math.max(r, mp.distanceTo(tp.set(FA.v[i * 12], FA.v[i * 12 + 1], FA.v[i * 12 + 2])));
+    UG.uGR.value = r || 1;
+  }
+
+  // dissolvenza bianco -> rosso (fotogrammi 292-331): in Blender ogni tessera opaca viene sostituita da una di vetro,
+  // nella stessa posizione e rotazione (spessore x2 perché la geometria del vetro è più sottile). Qui le abbino una volta sola
+  // e, superata la soglia, le scambio con una dissolvenza a tempo che parte dal centro, indipendente dallo scroll
+  const g2m = new Int32Array(meta.nids).fill(-1), m2g = new Int32Array(meta.nids).fill(-1);
+  {
+    const q = new THREE.Vector3();
+    for (let k = 0; k < NF; k++) {
+      readFrame(k, FA); let any = false;
+      for (let i = 0; i < FA.n; i++) if (FA.fl[i] !== 0 && g2m[FA.id[i]] < 0) { any = true; break; }
+      if (!any) continue;
+      for (let i = 0; i < FA.n; i++) {
+        if (FA.fl[i] === 0 || g2m[FA.id[i]] >= 0) continue;
+        tp.set(FA.v[i * 12], FA.v[i * 12 + 1], FA.v[i * 12 + 2]);
+        for (let j = 0; j < FA.n; j++) {
+          if (FA.fl[j] !== 0 || m2g[FA.id[j]] >= 0) continue;
+          if (tp.distanceToSquared(q.set(FA.v[j * 12], FA.v[j * 12 + 1], FA.v[j * 12 + 2])) < 1e-6) { g2m[FA.id[i]] = FA.id[j]; m2g[FA.id[j]] = FA.id[i]; break; }
+        }
+      }
+    }
+  }
+  const SG = new THREE.Matrix4().makeScale(1, 1, 2), SM = new THREE.Matrix4().makeScale(1, 1, .5);
+  const xfRM = matchMedia('(prefers-reduced-motion: reduce)');
+  let xf = 0, xfTarget = 0, xfT = null;
+  const xm = new Map(), xg = new Map(), glW = [];
+
+  // sfondo sfumato
+  const natU = { t: { value: 0 }, asp: { value: 16 / 9 } };
+  const nat = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: natU, vertexShader: natVS, fragmentShader: natFS, depthTest: false, depthWrite: false }));
+  nat.frustumCulled = false; nat.renderOrder = -1; scene.add(nat);
+  // il vetro chiaro non torna opaco: resta finché Blender non sostituisce le tessere con il vetro rosso (fotogrammi 292-331)
+  const glassAt = f => P.clearGlass && f < P.glEnd ? sstep(P.glF0, P.glF1, f) : 0;
+  // rotazione delle tessere sul proprio asse (quello della fila, Z locale). Le tessere sono scalate in modo non uniforme,
+  // quindi l'esagono NON si ripete ogni 60°: la fase avanza solo a sosta piena e fuori l'angolo rientra a 0 (orientamento di Blender)
+  const SIX = Math.PI / 3; let spinPh = 0, spinT = null, spinW = 0;
+  const sMp = new THREE.Vector3(), sAx = new THREE.Vector3(), sR = new THREE.Matrix4(), sP = new THREE.Vector3(), sMb = new THREE.Matrix4();
+  function spinApply(f, tt, sw) {
+    const g = glassAt(f);
+    if (spinT !== null && sw > .999) spinPh += Math.max(0, Math.min(.1, tt - spinT)) * P.spinSpeed;
+    spinT = tt;
+    if (g <= 0 && sw <= 0) return;
+    mainAt(f, sMb); sMp.setFromMatrixPosition(sMb.premultiply(C));
+    const R = UG.uGR.value, e = tm.elements;
+    for (let i = 0; i < matteN; i++) {
+      tm.fromArray(tmpM, i * 16);
+      sP.set(e[12], e[13], e[14]);
+      const d = sP.distanceTo(sMp) / R, a0 = d * .6;
+      const gi = sstep(a0, a0 + .4, g);                              // stessa soglia di glassOf negli shader
+      let th = (spinPh + d * 2 * SIX) % (2 * Math.PI); if (th > Math.PI) th -= 2 * Math.PI;   // in (-180°, 180°]: a sosta piena il salto di 360° non si vede
+      const ang = gi * Math.PI + th * sw;                                                       // passaggio a vetro: mezzo giro (simmetrico anche per tessere allungate)
+      if (!ang) continue;
+      sAx.set(e[8], e[9], e[10]).normalize();
+      tm.setPosition(0, 0, 0).premultiply(sR.makeRotationAxis(sAx, ang)).setPosition(sP);
+      tm.toArray(tmpM, i * 16);
+    }
+  }
+  let matteN = 0;
+  function natSet(f) {
+    const gv = sstep(P.greenF0, P.greenF1, f) * (1 - sstep(P.greenF2, P.greenF3, f));
+    gGreen.value = gv; UG.uGreenW.value = P.tileGreen ? gv : 0;   // il verde va al vetro; le tessere opache restano bianche
+    const g = glassAt(f); UG.uGlassW.value = g; clearA.visible = clearB.visible = g > 0;
+  }
+
+  let lens = 50, aspect = 16 / 9, shF = -1, shN = -1, shTick = 0;
   function updateFov() {
     const hf = 2 * Math.atan(18 / lens);              // sensore 36 mm, adattamento orizzontale su 16:9
     const v169 = 2 * Math.atan(Math.tan(hf / 2) / (16 / 9));
@@ -289,6 +493,7 @@ export async function createScene(canvas, opts = {}) {
   }
 
   const tmpM = new Float32Array(MAXI * 16), tmpA = new Float32Array(MAXI), dep = new Float32Array(MAXI), ord = new Uint32Array(MAXI);
+  const vk = new Uint8Array(MAXI), cFr = new THREE.Frustum(), cPM = new THREE.Matrix4(), cSp = new THREE.Sphere();   // taglio delle tessere invisibili
   const camM = new THREE.Matrix4(), mainB = new THREE.Matrix4(), tmp3 = new THREE.Matrix3();
   const gl = []; // lista vetri del fotogramma
   let curF = -1, curW = 0;
@@ -321,12 +526,21 @@ export async function createScene(canvas, opts = {}) {
     m.setPosition(pos);
   }
   function setFrame(f, tt = 0, w = 0) {
-    f = Math.max(1, Math.min(NF, f)); if (f === curF && w === 0 && curW === 0) return; curF = f; curW = w;
+    f = Math.max(1, Math.min(NF, f));
+    const xr = P.xfade && f >= P.xfF0 && f <= P.xfF1;
+    if (xr) { if (f >= P.xfOn) xfTarget = 1; else if (f <= P.xfOff) xfTarget = 0; } else xfTarget = f > P.xfF1 ? 1 : 0;
+    const xdt = xfT === null ? 0 : Math.max(0, Math.min(.1, tt - xfT)); xfT = tt;
+    if (xf !== xfTarget) {
+      const st = xfRM.matches || !xr ? 1 : xdt / P.xfDur;
+      xf = xfTarget > xf ? Math.min(xfTarget, xf + st) : Math.max(xfTarget, xf - st);
+    } else if (f === curF && w === 0 && curW === 0) return;
+    curF = f; curW = w;
     const k0 = Math.min(NF - 1, Math.floor(f) - 1), k1 = Math.min(NF - 1, k0 + 1), t = f - 1 - k0;
     lens = camAt(f, camM);
     readFrame(k0, FA); readFrame(k1, FB);
     for (let i = 0; i < FB.n; i++) slot[FB.id[i]] = i;
-    let nm = 0; gl.length = 0;
+    let nm = 0; gl.length = 0; glW.length = 0;
+    if (xr) { xm.clear(); xg.clear(); }
     for (let i = 0; i < FA.n; i++) {
       const j = slot[FA.id[i]], a = FA.v, o = i * 12;
       let al = FA.al[i];
@@ -340,12 +554,27 @@ export async function createScene(canvas, opts = {}) {
       }
       tq.normalize();
       tm.compose(tp, tq, ts).premultiply(C);
+      if (xr) { (FA.fl[i] === 0 ? xm : xg).set(FA.id[i], tm.clone()); continue; }   // nella dissolvenza l'alpha di Blender non conta
       if (FA.fl[i] === 0) {
         if (al <= .004 || nm >= MAXI) continue;
         tm.toArray(tmpM, nm * 16); tmpA[nm] = al; nm++;
-      } else gl.push(tm.clone());
+      } else { gl.push(tm.clone()); glW.push(1); }
     }
     for (let i = 0; i < FB.n; i++) slot[FB.id[i]] = -1;
+    if (xr) {   // ogni coppia opaco/vetro: bianca con peso 1-c, rossa con peso c; c sale a onda dal centro verso le estremità
+      mainAt(f, sMb); sMp.setFromMatrixPosition(sMb.premultiply(C));
+      const R = UG.uGR.value;
+      const put = (M, G) => {
+        // xfSpan: frazione della diagonale su cui corre l'onda (la parte inquadrata), oltre arriva per ultima
+        const d = Math.min(1, sMp.distanceTo(tp.setFromMatrixPosition(M || G)) / R / P.xfSpan), a0 = d * .65, c = sstep(a0, a0 + .35, xf);
+        if (M && 1 - c > .004 && nm < MAXI) { M.toArray(tmpM, nm * 16); tmpA[nm] = 1 - c; nm++; }
+        if (G && c > .001) { gl.push(G); glW.push(c); }
+      };
+      // se c'è il vetro, la tessera bianca segue lui (in Blender l'opaca che svanisce può spostarsi): restano sovrapposte
+      for (const [mid, M] of xm) { const gid = m2g[mid], G = gid >= 0 ? xg.get(gid) : undefined; put(G ? G.clone().multiply(SM) : M, G || M.clone().multiply(SG)); }
+      for (const [gid, G] of xg) { const mid = g2m[gid]; if (mid >= 0 && xm.has(mid)) continue; put(mid >= 0 ? G.clone().multiply(SM) : null, G); }
+    }
+    UG.uDither.value = xr && xf > 0 && xf < 1 ? 1 : 0;
     const I = idleOf(f, w), idle = I.s + I.r + I.d + I.x > 0;
     let ctx = null;
     if (idle) {
@@ -359,14 +588,7 @@ export async function createScene(canvas, opts = {}) {
       for (let i = 0; i < nm; i++) { tm.fromArray(tmpM, i * 16); idleApply(tm, I, tt, ctx, false); tm.toArray(tmpM, i * 16); }
       for (const g of gl) idleApply(g, I, tt, ctx, false);
     }
-    {
-      const e = camM.elements, cx = e[12], cy = e[13], cz = e[14];
-      for (let i = 0; i < nm; i++) { const dx = tmpM[i * 16 + 12] - cx, dy = tmpM[i * 16 + 13] - cy, dz = tmpM[i * 16 + 14] - cz; dep[i] = dx * dx + dy * dy + dz * dz; ord[i] = i; }
-      const o = ord.subarray(0, nm); o.sort((a, b) => dep[a] - dep[b]);
-      const dst = matte.instanceMatrix.array;
-      for (let r = 0; r < nm; r++) { const i = o[r]; dst.set(tmpM.subarray(i * 16, i * 16 + 16), r * 16); aAlpha.array[r] = tmpA[i]; }
-    }
-    matte.count = nm; caster.count = nm; fitShadows(nm); matte.instanceMatrix.needsUpdate = true; aAlpha.needsUpdate = true;
+    matteN = nm; spinW = I.d * (1 - sstep(P.spinF0, P.spinF1, f)); spinApply(f, tt, spinW); leavesApply(f, tt, nm);   // la rotazione rientra prima che arrivi il vetro rosso
 
     const ph = Math.max(0, Math.min(1, (f - P.envF0) / (P.envF1 - P.envF0)));
     matte.material.envMapIntensity = P.envA + (P.envB - P.envA) * ph;
@@ -387,21 +609,58 @@ export async function createScene(canvas, opts = {}) {
     } else gEnvRot.value.identity();
     if (popS !== 1) mainT.multiply(new THREE.Matrix4().makeScale(popS, popS, popS));
     if (idle) idleApply(mainT, I, tt, ctx, true);
+    if (spinW > 0) {   // anche la tessera principale (verde in sostenibilità) gira sul proprio asse, in fase con le vicine
+      let th = spinPh % (2 * Math.PI); if (th > Math.PI) th -= 2 * Math.PI;
+      const me = mainT.elements; sP.set(me[12], me[13], me[14]); sAx.set(me[8], me[9], me[10]).normalize();
+      mainT.setPosition(0, 0, 0).premultiply(sR.makeRotationAxis(sAx, th * spinW)).setPosition(sP);
+    }
+    natSet(f); UG.uMainP.value.setFromMatrixPosition(mainT);
     if (idle && I.x > 0) {   // rosso pieno: la camera deriva lentissima attorno alla tessera, i riflessi scorrono sul vetro
       ic.setFromMatrixPosition(mainT);
       const Rd = new THREE.Matrix4().makeRotationY(I.x * .035 * Math.sin(.27 * tt)).multiply(new THREE.Matrix4().makeRotationX(I.x * .02 * Math.sin(.19 * tt + 1.1)));
       camM.premultiply(new THREE.Matrix4().makeTranslation(-ic.x, -ic.y, -ic.z)).premultiply(Rd).premultiply(new THREE.Matrix4().makeTranslation(ic.x, ic.y, ic.z));
     }
     camera.matrix.copy(camM); camera.matrixWorld.copy(camM); camera.matrixWorldInverse.copy(camM).invert();
+    // tessere opache, dalla più vicina: prima quelle inquadrate (disegnate), poi quelle che servono solo a fare ombra:
+    // fuori quadro e, sulla sfera (horizonF0-F1), oltre l'orizzonte (faccia girata dalla parte opposta alla camera)
+    let nv = 0, nc = 0;
+    {
+      const e = camM.elements, cx = e[12], cy = e[13], cz = e[14], cull = P.cull !== false;
+      const hor = cull && f >= P.horizonF0 && f <= P.horizonF1;
+      cFr.setFromProjectionMatrix(cPM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      for (let i = 0; i < nm; i++) {
+        const o = i * 16, x = tmpM[o + 12], y = tmpM[o + 13], z = tmpM[o + 14], dx = x - cx, dy = y - cy, dz = z - cz;
+        dep[i] = dx * dx + dy * dy + dz * dz;
+        if (hor) {   // coseno fra la faccia (Z locale) e la direzione verso la camera
+          const zl = Math.hypot(tmpM[o + 8], tmpM[o + 9], tmpM[o + 10]) * Math.sqrt(dep[i]) || 1;
+          if (-(tmpM[o + 8] * dx + tmpM[o + 9] * dy + tmpM[o + 10] * dz) / zl < P.horizonCos) { vk[i] = 2; ord[nc++] = i; continue; }
+        }
+        if (cull) {
+          cSp.center.copy(gM.boundingSphere.center).applyMatrix4(tm.fromArray(tmpM, o));   // il centro della geometria non è l'origine della tessera
+          cSp.radius = gM.boundingSphere.radius * Math.max(Math.hypot(tmpM[o], tmpM[o + 1], tmpM[o + 2]), Math.hypot(tmpM[o + 4], tmpM[o + 5], tmpM[o + 6]), Math.hypot(tmpM[o + 8], tmpM[o + 9], tmpM[o + 10])) * 1.1;
+          vk[i] = cFr.intersectsSphere(cSp) ? 0 : 1;
+        } else vk[i] = 0;
+        ord[nc++] = i;
+      }
+      const o = ord.subarray(0, nc); o.sort((a, b) => vk[a] - vk[b] || dep[a] - dep[b]);
+      const dst = matte.instanceMatrix.array;
+      for (let r = 0; r < nc; r++) { const i = o[r]; if (!vk[i]) nv++; dst.set(tmpM.subarray(i * 16, i * 16 + 16), r * 16); aAlpha.array[r] = tmpA[i]; }
+    }
+    matte.count = matteDrawN = nv; matteShadowN = nc; caster.count = nc; clearA.count = clearB.count = nv; matte.instanceMatrix.needsUpdate = true; aAlpha.needsUpdate = true;
+    // ombre (3 mappe VSM sfocate, la parte più cara): si ridisegnano quando le tessere si spostano con lo scroll o cambiano di numero;
+    // con le sole onde di sosta, che le muovono appena, una volta ogni shadowEvery fotogrammi. Inquadratura e mappa si aggiornano insieme
+    shTick++;
+    if (f !== shF || nm !== shN || shTick % P.shadowEvery === 0) { fitShadows(nc); renderer.shadowMap.needsUpdate = true; shF = f; shN = nm; }
 
     // direzione mondo three -> locale tessera principale (orientamento three)
     const rb = new THREE.Matrix4().extractRotation(mainB);
     const nr = new THREE.Matrix4().copy(C).multiply(rb.clone().transpose()).multiply(C.clone().transpose());
     const kFar = fadeOf(farNames, f), kNear = fadeOf(nearNames, f);
+    gClearKFar.value = kFar * P.kFarM;
 
     // ordina dal fondo
     const camPos = new THREE.Vector3().setFromMatrixPosition(camM);
-    const items = gl.map(m => ({ m, d: new THREE.Vector3().setFromMatrixPosition(m).distanceToSquared(camPos), main: false }));
+    const items = gl.map((m, k) => ({ m, d: new THREE.Vector3().setFromMatrixPosition(m).distanceToSquared(camPos), main: false, w: glW[k] }));
     items.push({ m: mainT, d: new THREE.Vector3().setFromMatrixPosition(mainT).distanceToSquared(camPos), main: true });
     items.sort((x, y) => y.d - x.d);
     for (const p of pool) for (const x of p.all) x.visible = false;
@@ -409,7 +668,9 @@ export async function createScene(canvas, opts = {}) {
     items.forEach((it, r) => {
       const p = it.main ? mainPair : pool[pi++]; if (!p) return;
       p.all.forEach((x, j) => { x.matrix.copy(it.m); x.matrixWorld.copy(it.m); x.visible = P.backFaces || j >= 2; x.renderOrder = 1000 + r * 4 + j; });
-      for (const u of [p.u, p.uB, p.uBa, p.uBb]) { u.kW.value = P.kW; u.kFar.value = kFar * P.kFarM; u.kNear.value = kNear * P.kNearM; u.nearRot.value.setFromMatrix4(nr); }
+      p.u.vis.value = it.main ? 1 : it.w;
+      const rf = it.main ? P.refl * (1 - (1 - P.sphereRefl) * bump(P.sphereReflF[0], P.sphereReflF[1], P.sphereReflF[2], P.sphereReflF[3], f)) : P.refl;
+      for (const u of [p.u, p.uB, p.uBa, p.uBb]) { u.refl.value = rf; u.kW.value = P.kW; u.kFar.value = kFar * P.kFarM; u.kNear.value = kNear * P.kNearM; u.nearRot.value.setFromMatrix4(nr); }
     });
     dirty = true;
   }
@@ -430,13 +691,25 @@ export async function createScene(canvas, opts = {}) {
     gDepth.value = ao.beautyRenderTarget.depthTexture; gUse.value = 1;
   }
   composer.addPass(new OutputPass());
+  // antialias: N8AO disegna le tessere opache senza MSAA (con l'MSAA la profondità mediata sugli spigoli sporca l'AO), quindi SMAA sull'immagine finita
+  if (P.smaa) {
+    const smaa = new SMAAPass();
+    smaa._materialEdges.defines.SMAA_THRESHOLD = String(P.smaaThreshold);   // bordi chiari su fondo chiaro: la soglia di default (0.1) li salta
+    smaa.enabled = (window.devicePixelRatio || 1) < P.smaaMaxDPR;   // a densità 2 la scalettatura si vede poco e lo SMAA costa il 15-20%
+    composer.addPass(smaa);
+  }
 
   let dirty = true;
   function resize(w, h) {
-    aspect = w / h; renderer.setSize(w, h, false); composer.setSize(w, h); if (ao) { ao.setSize(w * P.pr, h * P.pr); gDepth.value = ao.beautyRenderTarget.depthTexture; } gRes.value.set(w * P.pr, h * P.pr); updateFov(); dirty = true;
+    aspect = w / h; renderer.setSize(w, h, false); composer.setSize(w, h); if (ao) { ao.setSize(w * P.pr, h * P.pr); gDepth.value = ao.beautyRenderTarget.depthTexture; } gRes.value.set(w * P.pr, h * P.pr); updateFov(); natU.asp.value = aspect; dirty = true;
   }
   let aoFix = !!ao;
+  const bgRM = matchMedia('(prefers-reduced-motion: reduce)'); let bgLast = 0;
   function render(force) {
+    if (P.bgSpeed && !bgRM.matches) {   // lo sfondo si muove sempre: se il resto è fermo basta ridisegnare a bgFps
+      const now = performance.now();
+      if (dirty || force || now - bgLast >= 1000 / P.bgFps - 1) { natU.t.value = now / 1000 * P.bgSpeed; dirty = true; bgLast = now; }
+    }
     if (!dirty && !force) return false; dirty = false; composer.render();
     // N8AO esce nero finché transparencyAware non cambia dopo il primo disegno: lo cambio una volta e ridisegno
     if (aoFix) { aoFix = false; ao.configuration.transparencyAware = true; composer.render(); ao.configuration.transparencyAware = false; composer.render(); }
@@ -444,6 +717,7 @@ export async function createScene(canvas, opts = {}) {
   }
   function tune(o) {
     Object.assign(P, o);
+    shF = -1;   // ombre da rifare con i nuovi parametri
     for (const dl of dirLights) { dl.intensity = P.k * dl.userData.E; dl.shadow.radius = P.shadowSoft; }
     curF = -1;
     for (const pr_ of [mainPair, ...pool]) for (const u of [pr_.u, pr_.uB, pr_.uBa, pr_.uBb]) { u.emis.value = u === pr_.uBb ? 0 : P.emis; u.backOn.value = P.backFaces ? 1 : 0; u.refl.value = P.refl; u.tPow.value = P.tPow; u.coat.value = P.coat; u.fMax.value = P.fMax; u.haze.value = P.haze; }

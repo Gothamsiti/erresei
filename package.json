@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "nuxt build",
-    "dev": "nuxt dev --https --ssl-key ~/.certs/localhost-key.pem --ssl-cert ~/.certs/localhost.pem --port 3000 --host",
+    "dev": "nuxt dev --https --sslKey ~/.certs/localhost-key.pem --sslCert ~/.certs/localhost.pem --port 3000 --host",
     "generate": "nuxt generate",
     "preview": "nuxt preview"
   },

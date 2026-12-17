@@ -3,8 +3,10 @@ ScrollStop.BodyMetodo(id="s3" label="Metodo" :f="184" :t="1.6" :h="1.3")
     .fx
         span.label.mono Metodo
         p.h3
-            b Competenze solide, soluzioni flessibili.
-            |  Affianchiamo i nostri clienti in ogni fase del progetto, con tecnologie avanzate, competenze trasversali e la capacità di soddisfare le peculiarità di ogni richiesta.
+            b Ci adattiamo alle esigenze 
+            br
+            | e anticipiamo le soluzioni
+            //- |  Affianchiamo i nostri clienti in ogni fase del progetto, con tecnologie avanzate, competenze trasversali e la capacità di soddisfare le peculiarità di ogni richiesta.
     .steps.fx
         .step(v-for="(s, i) of steps" :key="s")
             span.mono {{ s }}

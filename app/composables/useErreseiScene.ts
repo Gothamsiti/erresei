@@ -29,8 +29,9 @@ export function useErreseiScene() {
         if (import.meta.dev) (window as any).S = S;
         const size = () => S.resize(opts.canvas.clientWidth, opts.canvas.clientHeight);
         size();
-        onResize = size;
-        addEventListener('resize', size);
+        // anche qui: il ridimensionamento svuota il canvas (su mobile succede scorrendo, quando la barra degli indirizzi si chiude)
+        onResize = () => { size(); S.render(true); };
+        addEventListener('resize', onResize);
 
         const RM = matchMedia('(prefers-reduced-motion: reduce)');
         // risoluzione adattiva: se i fotogrammi disegnati superano ~21 ms, abbasso la densità di pixel (fino a 1)
@@ -50,7 +51,8 @@ export function useErreseiScene() {
                 const dt = t - lastDraw;
                 if (dt < 200) { drawn++; if (dt > 21) slow++; }
                 if (drawn >= 40) {
-                    if (slow > 24 && S.P.pr > prMin) S.setPR(Math.max(prMin, S.P.pr - .25));
+                    // cambiare la densità ridimensiona il canvas e lo svuota: ridisegno subito, se no per un fotogramma si vede il fondo
+                    if (slow > 24 && S.P.pr > prMin) { S.setPR(Math.max(prMin, S.P.pr - .25)); S.render(true); }
                     drawn = 0; slow = 0;
                 }
             }
@@ -66,7 +68,9 @@ export function useErreseiScene() {
     function unmount() {
         if (tick) gsap.ticker.remove(tick);
         if (onResize) removeEventListener('resize', onResize);
+        // dispose() non libera il contesto WebGL: senza forceContextLoss ogni ricarica a caldo (HMR) ne lascia uno vivo
         S?.renderer?.dispose?.();
+        S?.renderer?.forceContextLoss?.();
         S = null;
     }
 
